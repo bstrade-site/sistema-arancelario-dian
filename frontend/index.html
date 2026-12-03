@@ -1,327 +1,174 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sistema de Clasificación Arancelaria DIAN - Agencia de Aduanas</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    @media print {
-      .no-print { display: none !important; }
-      body { background: white !important; }
-      .print-box { box-shadow: none !important; border: 1px solid #ccc !important; }
-    }
-  </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11232b">
+  <title>Clasificación arancelaria | Cextac Business Group</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
 </head>
-<body class="bg-slate-100 text-slate-800 min-h-screen">
-
-  <!-- ENCABEZADO -->
-  <header class="bg-slate-900 text-white py-4 px-6 shadow-md no-print">
-    <div class="max-w-6xl mx-auto flex flex-col md:flex-row justify-between items-center gap-2">
-      <div>
-        <h1 class="text-xl font-bold tracking-tight">⚖️ Consola Técnica de Clasificación Arancelaria (DIAN - 10 Dígitos)</h1>
-        <p class="text-xs text-slate-300">Motor Neuro-Simbólico · Decreto 1881 de 2021 · RGI 1–6 · VUCE · Trazabilidad Ley 2586 de 2026</p>
+<body>
+  <header class="site-header no-print">
+    <div class="shell header-inner">
+      <a class="brand" href="./" aria-label="Cextac Business Group, inicio">
+        <img src="assets/cextac-logo.png" width="48" height="48" alt="">
+        <span>Cextac <small>BUSINESS GROUP</small></span>
+      </a>
+      <div class="header-tools">
+        <a href="#historial">Historial</a>
+        <span id="estadoServidor" class="service" data-state="pending" role="status">Verificando servicio</span>
       </div>
-      <span id="estadoServidor" class="text-xs bg-amber-500/20 text-amber-300 border border-amber-400/40 px-3 py-1 rounded-full">
-        Conectando con motor Render...
-      </span>
     </div>
   </header>
 
-  <main class="max-w-6xl mx-auto p-4 md:p-6 space-y-6">
-
-    <!-- FORMULARIO DE ENTRADA -->
-    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 no-print">
-      <h2 class="text-lg font-bold text-slate-900 mb-4">1. Ingreso Documental y Datos de la Operación</h2>
-      <form id="formClasificar" class="space-y-4">
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-sm font-semibold mb-1">Importador / NIT (Opcional para base histórica)</label>
-            <input type="text" id="cliente_nit" placeholder="Ej: Importadora Industrial SAS - NIT 900.123.456"
-              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-600 outline-none" />
-          </div>
-          <div>
-            <label class="block text-sm font-semibold mb-1">País de Origen (Para cálculo de TLC)</label>
-            <input type="text" id="pais_origen" placeholder="Ej: Estados Unidos, China, Alemania, México, Brasil..."
-              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-600 outline-none" />
-          </div>
-        </div>
-
-        <div>
-          <label class="block text-sm font-semibold mb-1">Descripción Comercial / Técnica de la Mercancía *</label>
-          <textarea id="descripcion" rows="4" required
-            placeholder="Pega aquí el texto de la factura, composición química, función, referencia, potencia, material constitutivo o presentación comercial..."
-            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-600 outline-none"></textarea>
-        </div>
-
-        <div class="bg-slate-50 border border-dashed border-slate-300 rounded-lg p-4">
-          <label class="block text-sm font-semibold mb-1">Adjuntar Ficha Técnica, MSDS, Catálogo, Factura o Foto (PDF / JPG / PNG)</label>
-          <input type="file" id="archivo" accept=".pdf,image/*" class="text-sm text-slate-600" />
-          <p class="text-xs text-slate-500 mt-1">El motor leerá tablas químicas, planos, porcentajes CAS y especificaciones directamente del documento.</p>
-        </div>
-
-        <button type="submit" id="btnClasificar"
-          class="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 px-6 rounded-lg transition shadow">
-          Ejecutar Estudio Merceológico y Clasificar a 10 Dígitos
-        </button>
-      </form>
-
-      <div id="mensajeCarga" class="hidden mt-4 p-4 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-900">
-        ⏳ <strong>Analizando documentos, consultando base Supabase y evaluando RGI 1 a 6...</strong>
-        (Si no habías usado el sistema en los últimos 15 minutos, Render tarda unos 45 segundos en despertar en el plan gratuito. Por favor espera sin recargar).
-      </div>
-    </section>
-
-    <!-- DICTAMEN DE RESULTADOS -->
-    <section id="panelResultado" class="hidden bg-white rounded-xl shadow-md border border-slate-200 p-6 space-y-6 print-box">
-      <div class="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-4 gap-4">
-        <div>
-          <p class="text-xs uppercase font-bold tracking-wider text-slate-500">Dictamen Técnico de Clasificación Arancelaria · Colombia (DIAN)</p>
-          <div class="flex items-center gap-3 mt-1">
-            <span id="resSubpartida" class="text-3xl font-extrabold text-slate-900 font-mono"></span>
-            <span id="resSemaforo" class="px-3 py-1 rounded-full text-xs font-bold"></span>
-          </div>
-          <p id="resDescArancel" class="text-sm text-slate-700 mt-1 font-medium"></p>
-          <p id="resFuenteBD" class="text-xs mt-1"></p>
-        </div>
-        <div class="flex gap-2 no-print">
-          <button id="btnGuardarHistorial" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">
-            💾 Aprobar y Guardar en Historial
-          </button>
-          <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">
-            🖨️ Descargar Dictamen PDF
-          </button>
-        </div>
-      </div>
-
-      <!-- Alertas / Preguntas al importador -->
-      <div id="bloqueAlertas" class="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-r-lg">
-        <h3 class="text-sm font-bold text-amber-900 mb-1">⚠️ Control de Debida Diligencia y Soportes Requeridos (Ley 2586/2026)</h3>
-        <ul id="resAlertas" class="list-disc list-inside text-sm text-amber-900 space-y-1"></ul>
-      </div>
-
-      <!-- Perfil Merceológico -->
+  <main class="shell">
+    <div class="hero no-print">
       <div>
-        <h3 class="text-sm font-bold uppercase text-slate-500 mb-2">I. Identificación Merceológica de la Mercancía</h3>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
-          <div class="bg-slate-50 p-3 rounded-lg border"><strong class="block text-slate-900">¿Qué es? (Naturaleza):</strong> <span id="resQueEs"></span></div>
-          <div class="bg-slate-50 p-3 rounded-lg border"><strong class="block text-slate-900">¿Cómo está hecho?:</strong> <span id="resComoHecho"></span></div>
-          <div class="bg-slate-50 p-3 rounded-lg border"><strong class="block text-slate-900">¿Para qué sirve? (Función):</strong> <span id="resParaQue"></span></div>
+        <p class="eyebrow">Herramientas de comercio exterior</p>
+        <h1>Clasificación arancelaria</h1>
+        <p class="hero-description">Analiza mercancías y prepara un dictamen técnico para tu expediente aduanero.</p>
+      </div>
+      <div class="hero-index"><strong>10</strong><span>DÍGITOS<br>ARANCEL DE COLOMBIA</span></div>
+    </div>
+
+    <div class="workspace no-print">
+      <section class="card intake" aria-labelledby="tituloEstudio">
+        <div class="card-heading">
+          <span class="section-index">01</span>
+          <div><h2 id="tituloEstudio">Nuevo estudio</h2><p>Identifica la operación y describe la mercancía.</p></div>
+        </div>
+        <form id="formClasificar">
+          <div class="pair">
+            <div>
+              <label for="cliente_nit">Importador / NIT <span>Opcional</span></label>
+              <input type="text" id="cliente_nit" placeholder="Razón social o NIT">
+            </div>
+            <div>
+              <label for="pais_origen">País de origen <span>Opcional</span></label>
+              <input type="text" id="pais_origen" placeholder="Ej. Colombia">
+            </div>
+          </div>
+          <div>
+            <label for="descripcion">Descripción de la mercancía <span>Obligatoria</span></label>
+            <textarea id="descripcion" rows="4" required placeholder="Incluye el nombre comercial, la composición, la función y la presentación de la mercancía."></textarea>
+          </div>
+          <div class="upload">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5"/></svg>
+            <div>
+              <label for="archivo">Documento de soporte <span>Opcional</span></label>
+              <p id="ayudaArchivo">Ficha técnica, hoja de seguridad, catálogo, factura o foto.</p>
+              <input type="file" id="archivo" accept=".pdf,image/*" aria-describedby="ayudaArchivo">
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" id="btnClasificar" class="button primary">Iniciar clasificación <span aria-hidden="true">→</span></button>
+            <p id="mensajeCarga" role="status" hidden>Analizando la mercancía y aplicando las reglas de clasificación…</p>
+          </div>
+          <p id="errorClasificar" class="message error" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <aside class="card guide" aria-labelledby="tituloGuia">
+        <p class="eyebrow">Guía de trabajo</p>
+        <h2 id="tituloGuia">Del análisis al expediente</h2>
+        <ol class="steps">
+          <li><strong>Describe la mercancía</strong><p>Precisa su composición, su función y cómo se presenta.</p></li>
+          <li><strong>Consulta el dictamen</strong><p>Revisa la subpartida propuesta, su sustento, los tributos y los requisitos aplicables.</p></li>
+          <li><strong>Documenta la operación</strong><p>Guarda el estudio en el historial o descarga el dictamen en PDF.</p></li>
+        </ol>
+        <p class="guide-note">El dictamen es un documento de apoyo y no sustituye un pronunciamiento de la autoridad aduanera.</p>
+      </aside>
+    </div>
+
+    <section id="panelResultado" class="card report" aria-labelledby="tituloDictamen" hidden>
+      <header class="report-header">
+        <div class="report-brand">
+          <img src="assets/cextac-logo.png" width="56" height="56" alt="">
+          <span>Cextac Business Group</span>
+        </div>
+        <p class="eyebrow">Comercio exterior · Colombia</p>
+        <h2 id="tituloDictamen">Dictamen técnico de clasificación arancelaria</h2>
+        <dl class="report-meta">
+          <div><dt>Fecha de elaboración</dt><dd id="resFecha"></dd></div>
+          <div><dt>Importador / NIT</dt><dd id="resImportador"></dd></div>
+          <div><dt>País de origen</dt><dd id="resOrigen"></dd></div>
+        </dl>
+      </header>
+
+      <div class="classification">
+        <div>
+          <p class="eyebrow">Subpartida propuesta</p>
+          <p id="resSubpartida" class="subpartida"></p>
+          <p id="resDescArancel"></p>
+          <p id="resValidacion" class="validation" hidden>Se recomienda confirmar la vigencia de la subpartida y los tributos en la consulta oficial de la DIAN antes de la declaración.</p>
+        </div>
+        <div class="report-actions no-print">
+          <span id="resSemaforo" class="confidence"></span>
+          <div class="action-row">
+            <button type="button" id="btnGuardarHistorial" class="button secondary">Guardar en historial</button>
+            <button type="button" id="btnDescargar" class="button primary">Descargar PDF</button>
+          </div>
+          <p id="mensajeAccion" class="message" role="status"></p>
         </div>
       </div>
 
-      <!-- Sustento Legal RGI 1 a 6 -->
-      <div>
-        <h3 class="text-sm font-bold uppercase text-slate-500 mb-2">II. Sustento Jurídico Paso a Paso (RGI 1 a 6 y Notas Legales)</h3>
-        <div id="resRGI" class="space-y-2 text-sm bg-slate-50 p-4 rounded-lg border"></div>
-        <div class="mt-2 text-xs text-slate-600">
-          <strong>Partidas/Subpartidas descartadas técnicamente:</strong> <span id="resDescartados"></span><br/>
-          <strong>Precedentes DIAN / Agencia:</strong> <span id="resPrecedentes"></span>
+      <section class="report-section">
+        <h3><span>01</span> Identificación de la mercancía</h3>
+        <dl class="detail-grid">
+          <div><dt>Naturaleza</dt><dd id="resQueEs"></dd></div>
+          <div><dt>Composición y presentación</dt><dd id="resComoHecho"></dd></div>
+          <div><dt>Función o uso</dt><dd id="resParaQue"></dd></div>
+        </dl>
+      </section>
+      <section class="report-section">
+        <h3><span>02</span> Sustento de la clasificación</h3>
+        <ul id="resRGI" class="report-list"></ul>
+        <dl class="detail-grid pair">
+          <div><dt>Partidas y subpartidas descartadas</dt><dd id="resDescartados"></dd></div>
+          <div><dt>Precedentes aplicados</dt><dd id="resPrecedentes"></dd></div>
+        </dl>
+      </section>
+      <section class="report-section">
+        <h3><span>03</span> Tributos y preferencias comerciales</h3>
+        <dl class="detail-grid">
+          <div><dt>Gravamen arancelario</dt><dd id="resGravamen"></dd></div>
+          <div><dt>IVA</dt><dd id="resIVA"></dd></div>
+          <div><dt>Preferencias por origen</dt><dd id="resTLC"></dd></div>
+        </dl>
+      </section>
+      <section class="report-section">
+        <h3><span>04</span> Régimen de importación y vistos buenos</h3>
+        <dl class="detail-grid pair">
+          <div><dt>Régimen de importación</dt><dd id="resRegimen"></dd></div>
+          <div><dt>Entidades y vistos buenos (VUCE)</dt><dd id="resVUCE"></dd></div>
+        </dl>
+      </section>
+      <section class="report-section">
+        <div class="section-heading">
+          <h3><span>05</span> Propuesta de descripción mínima</h3>
+          <button type="button" id="btnCopiar" class="text-button no-print">Copiar texto</button>
         </div>
-      </div>
-
-      <!-- Tributos, TLC, VUCE y Descripción Mínima -->
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div class="border rounded-lg p-4">
-          <h3 class="text-sm font-bold uppercase text-slate-500 mb-2">III. Gravámenes, IVA y Acuerdos Comerciales (TLC)</h3>
-          <p class="text-sm mb-1"><strong>Gravamen Arancelario:</strong> <span id="resGravamen"></span></p>
-          <p class="text-sm mb-1"><strong>Tarifa IVA:</strong> <span id="resIVA"></span></p>
-          <p class="text-sm"><strong>Preferencias TLC / Origen:</strong> <span id="resTLC"></span></p>
-        </div>
-        <div class="border rounded-lg p-4">
-          <h3 class="text-sm font-bold uppercase text-slate-500 mb-2">IV. Régimen, Vistos Buenos VUCE y Reglamentos</h3>
-          <p class="text-sm mb-1"><strong>Régimen de Importación:</strong> <span id="resRegimen"></span></p>
-          <p class="text-sm"><strong>Entidades / Vistos Buenos:</strong> <span id="resVUCE"></span></p>
-        </div>
-      </div>
-
-      <!-- Plantilla Descripción Mínima -->
-      <div class="bg-blue-50 border border-blue-200 rounded-lg p-4">
-        <div class="flex justify-between items-center mb-1">
-          <h3 class="text-sm font-bold text-blue-950">V. Borrador de Descripción Mínima (Resolución 057 de 2015)</h3>
-          <button onclick="copiarDescripcionMinima()" class="text-xs bg-blue-700 text-white px-2.5 py-1 rounded no-print">Copiar texto</button>
-        </div>
-        <p id="resDescMinima" class="text-sm font-mono text-blue-900"></p>
-      </div>
+        <p id="resDescMinima"></p>
+        <p id="mensajeCopia" class="message no-print" role="status"></p>
+      </section>
+      <section id="bloqueAlertas" class="report-section" hidden>
+        <h3><span>06</span> Observaciones y soportes requeridos</h3>
+        <ul id="resAlertas" class="report-list"></ul>
+      </section>
+      <footer class="report-footer">Documento de apoyo para el expediente aduanero. No sustituye un pronunciamiento de la autoridad competente.</footer>
     </section>
 
-    <!-- HISTORIAL DE CLASIFICACIONES APROBADAS -->
-    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 no-print">
-      <div class="flex justify-between items-center mb-4">
-        <h2 class="text-lg font-bold text-slate-900">📚 Base Histórica de Clientes Aprobada</h2>
-        <button onclick="cargarHistorial()" class="text-xs text-blue-700 font-semibold hover:underline">Actualizar lista</button>
+    <section id="historial" class="card history no-print" aria-labelledby="tituloHistorial">
+      <div class="card-heading">
+        <span class="section-index">02</span>
+        <div><h2 id="tituloHistorial">Historial de clasificaciones</h2><p>Consulta los estudios guardados por la agencia.</p></div>
+        <button type="button" id="btnActualizar" class="button secondary">Actualizar</button>
       </div>
-      <div id="tablaHistorial" class="text-sm text-slate-600 overflow-x-auto">Cargando historial...</div>
+      <div id="tablaHistorial" class="history-content" aria-live="polite">Cargando historial…</div>
     </section>
-
   </main>
 
-  <script>
-    // 👇 PEGA AQUÍ LA URL DE TU SERVICIO EN RENDER (SIN BARRA AL FINAL) 👇
-    const API_URL = "https://motor-arancel-dian.onrender.com";
-
-    let ultimoResultado = null;
-
-    // Despertar servidor Render automáticamente al abrir la página
-    async function verificarServidor() {
-      const badge = document.getElementById("estadoServidor");
-      try {
-        const r = await fetch(`${API_URL}/`);
-        if (r.ok) {
-          badge.textContent = "🟢 Motor Arancelario en Línea";
-          badge.className = "text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 px-3 py-1 rounded-full";
-          cargarHistorial();
-        }
-      } catch (e) {
-        badge.textContent = "🟡 Despertando servidor Render (espera ~30s)...";
-      }
-    }
-
-    document.getElementById("formClasificar").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById("btnClasificar");
-      const msg = document.getElementById("mensajeCarga");
-      btn.disabled = true;
-      msg.classList.remove("hidden");
-
-      const formData = new FormData();
-      formData.append("descripcion", document.getElementById("descripcion").value);
-      formData.append("cliente_nit", document.getElementById("cliente_nit").value);
-      formData.append("pais_origen", document.getElementById("pais_origen").value || "No especificado");
-      const archivoInput = document.getElementById("archivo");
-      if (archivoInput.files.length > 0) {
-        formData.append("archivo", archivoInput.files[0]);
-      }
-
-      try {
-        const resp = await fetch(`${API_URL}/clasificar`, { method: "POST", body: formData });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.detail || "Error en clasificación");
-        ultimoResultado = data;
-        mostrarResultado(data);
-      } catch (err) {
-        alert("Ocurrió un error al clasificar: " + err.message);
-      } finally {
-        btn.disabled = false;
-        msg.classList.add("hidden");
-      }
-    });
-
-    function mostrarResultado(d) {
-      document.getElementById("panelResultado").classList.remove("hidden");
-      document.getElementById("resSubpartida").textContent = d.subpartida_10_digitos;
-      document.getElementById("resDescArancel").textContent = d.descripcion_arancelaria;
-
-      const sem = document.getElementById("resSemaforo");
-      sem.textContent = `Certeza ${d.semaforo_certeza} (${d.porcentaje_confianza}%)`;
-      if (d.semaforo_certeza === "VERDE") sem.className = "px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800";
-      else if (d.semaforo_certeza === "AMARILLO") sem.className = "px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800";
-      else sem.className = "px-3 py-1 rounded-full text-xs font-bold bg-red-100 text-red-800";
-
-      const fuente = document.getElementById("resFuenteBD");
-      if (d.verificado_en_bd_local) {
-        fuente.textContent = "✅ Subpartida y tarifas validadas directamente contra tu Base de Datos Arancelaria Supabase.";
-        fuente.className = "text-xs mt-1 text-emerald-700 font-semibold";
-      } else {
-        fuente.textContent = "ℹ️ Este capítulo aún no está cargado en tu tabla Supabase. Código determinado por motor NANDINA/Decreto 1881 — confirma vigencia en MUISCA.";
-        fuente.className = "text-xs mt-1 text-amber-700 font-semibold";
-      }
-
-      document.getElementById("resQueEs").textContent = d.perfil_merceologico?.que_es || "";
-      document.getElementById("resComoHecho").textContent = d.perfil_merceologico?.como_esta_hecho || "";
-      document.getElementById("resParaQue").textContent = d.perfil_merceologico?.para_que_sirve || "";
-
-      document.getElementById("resRGI").innerHTML = (d.paso_a_paso_rgi || []).map(p => `<p>• ${p}</p>`).join("");
-      document.getElementById("resDescartados").textContent = (d.codigos_descartados || []).join(" | ") || "Ninguno";
-      document.getElementById("resPrecedentes").textContent = d.precedentes_aplicados || "";
-
-      document.getElementById("resGravamen").textContent = d.liquidacion_tributaria?.gravamen_arancelario || "";
-      document.getElementById("resIVA").textContent = d.liquidacion_tributaria?.iva || "";
-      document.getElementById("resTLC").textContent = d.liquidacion_tributaria?.preferencia_tlc || "";
-
-      document.getElementById("resRegimen").textContent = d.restricciones_y_vuce?.regimen || "";
-      document.getElementById("resVUCE").textContent = d.restricciones_y_vuce?.vistos_buenos || "";
-      document.getElementById("resDescMinima").textContent = d.restricciones_y_vuce?.plantilla_descripcion_minima || "";
-
-      const alertas = d.alertas_y_preguntas_importador || [];
-      document.getElementById("resAlertas").innerHTML = alertas.length
-        ? alertas.map(a => `<li>${a}</li>`).join("")
-        : "<li>Documentación suficiente para sustentar el expediente aduanero. Archivar ficha técnica junto con la Declaración.</li>";
-
-      document.getElementById("panelResultado").scrollIntoView({ behavior: "smooth" });
-    }
-
-    document.getElementById("btnGuardarHistorial").addEventListener("click", async () => {
-      if (!ultimoResultado) return;
-      const payload = {
-        cliente_nit: document.getElementById("cliente_nit").value || "Cliente General",
-        nombre_mercancia: ultimoResultado.perfil_merceologico?.nombre_tecnico || document.getElementById("descripcion").value.slice(0, 120),
-        subpartida_10_digitos: ultimoResultado.subpartida_10_digitos,
-        certeza: ultimoResultado.semaforo_certeza,
-        perfil_merceologico: ultimoResultado.perfil_merceologico || {},
-        sustento_rgi: (ultimoResultado.paso_a_paso_rgi || []).join("\n"),
-        liquidacion_y_vuce: {
-          tributos: ultimoResultado.liquidacion_tributaria,
-          vuce: ultimoResultado.restricciones_y_vuce
-        }
-      };
-      const r = await fetch(`${API_URL}/historial`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      if (r.ok) {
-        alert("✅ Clasificación guardada en la Base Histórica de tu Agencia.");
-        cargarHistorial();
-      } else {
-        alert("No se pudo guardar en el historial.");
-      }
-    });
-
-    async function cargarHistorial() {
-      const cont = document.getElementById("tablaHistorial");
-      try {
-        const r = await fetch(`${API_URL}/historial`);
-        const filas = await r.json();
-        if (!filas.length) {
-          cont.innerHTML = "<p class='text-slate-400'>Aún no has guardado clasificaciones aprobadas.</p>";
-          return;
-        }
-        cont.innerHTML = `
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="border-b bg-slate-50 text-xs uppercase text-slate-500">
-                <th class="p-2">Fecha</th>
-                <th class="p-2">Cliente / NIT</th>
-                <th class="p-2">Mercancía</th>
-                <th class="p-2">Subpartida DIAN</th>
-                <th class="p-2">Certeza</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filas.map(f => `
-                <tr class="border-b hover:bg-slate-50">
-                  <td class="p-2 text-xs">${new Date(f.fecha_registro).toLocaleDateString()}</td>
-                  <td class="p-2 font-medium">${f.cliente_nit || "-"}</td>
-                  <td class="p-2">${f.nombre_mercancia}</td>
-                  <td class="p-2 font-mono font-bold text-blue-800">${f.subpartida_10_digitos}</td>
-                  <td class="p-2 text-xs font-bold">${f.certeza}</td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>`;
-      } catch (e) {
-        cont.innerHTML = "<p class='text-slate-400'>Conecta tu URL de Render para ver el historial.</p>";
-      }
-    }
-
-    function copiarDescripcionMinima() {
-      const txt = document.getElementById("resDescMinima").textContent;
-      navigator.clipboard.writeText(txt);
-      alert("Descripción mínima copiada al portapapeles.");
-    }
-
-    verificarServidor();
-  </script>
+  <footer class="site-footer no-print"><div class="shell"><span>Cextac Business Group</span><span>Herramientas de comercio exterior</span></div></footer>
 </body>
 </html>
