@@ -92,7 +92,7 @@ async def clasificar_mercancia(
         """
 
         resp_1 = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=partes_entrada + [prompt_fase_1],
             config=types.GenerateContentConfig(temperature=0.1, response_mime_type="application/json")
         )
@@ -175,7 +175,7 @@ async def clasificar_mercancia(
         """
 
         resp_2 = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=partes_entrada + [prompt_fase_2],
             config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json")
         )
