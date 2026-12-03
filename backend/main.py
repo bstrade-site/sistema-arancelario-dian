@@ -27,7 +27,6 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 def sb_headers():
     return {
         "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {SUPABASE_KEY}",
         "Content-Type": "application/json",
         "Prefer": "return=representation",
     }
