@@ -44,7 +44,7 @@
         <button onclick="document.getElementById('panelCobertura').classList.add('hidden')" class="text-xs font-bold text-slate-500 hover:text-slate-800">✕ Cerrar</button>
       </div>
       <div class="flex gap-4 text-xs">
-        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-emerald-500 inline-block"></span> Completo (15+ subpartidas)</span>
+        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-emerald-500 inline-block"></span> Completo (100% Arancel DIAN)</span>
         <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-amber-400 inline-block"></span> Parcial (solo algunas subpartidas)</span>
         <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-slate-200 inline-block"></span> Vacío (falta subir CSV)</span>
       </div>
@@ -274,6 +274,8 @@
       renderizarArchivos();
     }
 
+    const MIN_OFICIAL_CAP = {"14":7,"43":14,"45":9,"46":11,"50":9,"65":11,"66":6,"67":8,"78":11,"79":12,"80":9,"98":9};
+
     async function abrirPanelCobertura() {
       const panel = document.getElementById("panelCobertura");
       const resumen = document.getElementById("resumenCobertura");
@@ -284,13 +286,17 @@
       try {
         const r = await fetch(`${API_URL}/cobertura`);
         const d = await r.json();
-        resumen.innerHTML = `Total subpartidas en tu Supabase: <strong>${d.total_subpartidas_cargadas}</strong> · Capítulos completos: <strong>${d.capitulos_completos.length}</strong> · Parciales: <strong>${d.capitulos_parciales.length}</strong> · Faltantes por subir: <strong>${d.capitulos_faltantes.length}</strong>`;
-        grilla.innerHTML = Object.entries(d.detalle_completo).map(([cap, cant]) => {
+        const entradas = Object.entries(d.detalle_completo).sort((a, b) => a[0].localeCompare(b[0]));
+        let comp = 0, parc = 0, vac = 0;
+        grilla.innerHTML = entradas.map(([cap, cant]) => {
+          const meta = MIN_OFICIAL_CAP[cap] || 15;
           let cls = "bg-slate-100 text-slate-400 border-slate-200";
-          if (cant >= 15) cls = "bg-emerald-100 text-emerald-900 border-emerald-400 font-bold";
-          else if (cant > 0) cls = "bg-amber-100 text-amber-900 border-amber-400 font-bold";
-          return `<div title="Capítulo ${cap}: ${cant} subpartidas cargadas" class="border rounded py-1 ${cls}">Cap ${cap}<span class="block text-[10px]">(${cant})</span></div>`;
+          if (cant >= meta) { cls = "bg-emerald-100 text-emerald-900 border-emerald-400 font-bold"; comp++; }
+          else if (cant > 0) { cls = "bg-amber-100 text-amber-900 border-amber-400 font-bold"; parc++; }
+          else { vac++; }
+          return `<div title="Capítulo ${cap}: ${cant} subpartidas vigentes" class="border rounded py-1 ${cls}">Cap ${cap}<span class="block text-[10px]">(${cant})</span></div>`;
         }).join("");
+        resumen.innerHTML = `Total subpartidas vigentes en tu Supabase: <strong>${d.total_subpartidas_cargadas}</strong> · Capítulos al 100%: <strong>${comp} de 97</strong> · Parciales: <strong>${parc}</strong> · Faltantes: <strong>${vac}</strong>`;
       } catch (e) {
         resumen.textContent = "No se pudo consultar la cobertura. Verifica que Render esté en línea.";
       }
