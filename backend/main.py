@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import tempfile
 import traceback
@@ -187,26 +188,22 @@ async def clasificar_mercancia(
         async with httpx.AsyncClient(timeout=20.0) as http:
             if capitulos:
                 caps_str = ",".join([f'"{str(c).zfill(2)}"' for c in capitulos])
-                r_aran = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?capitulo=in.({caps_str})&select=*&limit=400", headers=sb_headers())
+                partidas_raw = perfil.get("partidas_4_digitos_candidatas", [])
+                if subpartida_cliente and len(re.sub(r"\D", "", subpartida_cliente)) >= 4:
+                    digs = re.sub(r"\D", "", subpartida_cliente)[:4]
+                    partidas_raw.append(digs)
+                partidas_fmt = list(set([f'"{re.sub(r"[^0-9]", "", str(p))[:2]}.{re.sub(r"[^0-9]", "", str(p))[2:4]}"' for p in partidas_raw if len(re.sub(r"[^0-9]", "", str(p))) >= 4]))
+
+                if partidas_fmt:
+                    parts_str = ",".join(partidas_fmt)
+                    r_aran = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({parts_str})&select=*&limit=500", headers=sb_headers())
+                else:
+                    r_aran = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?capitulo=in.({caps_str})&select=*&limit=1000", headers=sb_headers())
                 if r_aran.status_code == 200:
                     subpartidas_db = r_aran.json()
 
                 r_notas = await http.get(f"{SUPABASE_URL}/rest/v1/notas_legales?codigo_referencia=in.({caps_str})&select=*", headers=sb_headers())
-                if r_notas.status_code == 200:
-                    notas_db = r_notas.json()
-
-            r_req = await http.get(f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?select=*&limit=200", headers=sb_headers())
-            if r_req.status_code == 200:
-                requisitos_db = r_req.json()
-
-            r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?select=*&limit=25", headers=sb_headers())
-            if r_res.status_code == 200:
-                resoluciones_db = r_res.json()
-
-            r_hist = await http.get(f"{SUPABASE_URL}/rest/v1/historial_agencia?select=cliente_nit,nombre_mercancia,subpartida_10_digitos&order=fecha_registro.desc&limit=30", headers=sb_headers())
-            if r_hist.status_code == 200:
-                historial_db = r_hist.json()
-
+                
         # FASE 3: Dictamen Arancelario + Matriz Exhaustiva de Requisitos de Importación en Puerto
         prompt_fase_2 = f"""
         Actúa como Director Técnico de Clasificación y Cumplimiento Aduanero de una Agencia de Aduanas Nivel 1 en Colombia.
