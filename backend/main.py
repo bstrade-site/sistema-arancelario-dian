@@ -246,9 +246,14 @@ async def clasificar_mercancia(
                 if r_notas.status_code == 200:
                     notas_db = r_notas.json()
 
-            r_req = await http.get(f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?select=*&limit=250", headers=sb_headers())
-            if r_req.status_code == 200:
-                requisitos_db = r_req.json()
+            if capitulos:
+             or_filtros = ",".join([f"subpartida_prefijo.like.{str(c).zfill(2)}*" for c in capitulos])
+             r_req = await http.get(
+                 f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_filtros})&select=*&limit=1000",
+                 headers=sb_headers()
+             )
+             if r_req.status_code == 200:
+                 requisitos_db = r_req.json()
 
             r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?select=*&limit=25", headers=sb_headers())
             if r_res.status_code == 200:
@@ -411,12 +416,16 @@ async def clasificar_factura_multi_item(
                 if r_not.status_code == 200:
                     notas_db = r_not.json()
 
-            r_req = await http.get(
-                f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?select=*&limit=350",
-                headers=sb_headers()
-            )
-            if r_req.status_code == 200:
-                requisitos_db = r_req.json()
+           if partidas_raw:
+             prefijos_4 = list(set([re.sub(r"\D", "", str(p))[:4] for p in partidas_raw if len(re.sub(r"\D", "", str(p))) >= 4]))
+             if prefijos_4:
+                 or_req = ",".join([f"subpartida_prefijo.like.{p[:2]}*{p[2:4]}*" for p in prefijos_4])
+                 r_req = await http.get(
+                     f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_req})&select=*&limit=1000",
+                     headers=sb_headers()
+                 )
+                 if r_req.status_code == 200:
+                     requisitos_db = r_req.json()
 
         prompt_clasificacion_items = f"""
         Actúa como Comité Técnico de Clasificación y Cumplimiento Aduanero DIAN (Colombia - Decreto 1881 de 2021, Circular 004 de 2024 MinCIT/VUCE y Ley 2586 de 2026).
