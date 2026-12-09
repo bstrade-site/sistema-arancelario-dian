@@ -50,10 +50,19 @@ def limpiar_json(texto: str) -> dict:
     limpio = texto.strip()
     if limpio.startswith("```"):
         limpio = limpio.split("\n", 1)[-1]
-        if limpio.endswith("```"):
-            limpio = limpio[:-3]
-    return json.loads(limpio.strip())
-
+        if limpio.rsplit("```", 1)[0]:
+            limpio = limpio.rsplit("```", 1)[0]
+    datos = json.loads(limpio.strip())
+    if isinstance(datos, list):
+        if len(datos) == 1 and isinstance(datos[0], dict):
+            return datos[0]
+        if len(datos) > 0 and isinstance(datos[0], dict):
+            # Si devolvió directamente la lista de ítems clasificados, envolverla en la estructura esperada
+            if "subpartida_10_digitos" in datos[0] or "item_nro" in datos[0]:
+                return {"resumen_operacion": {}, "items_clasificados": datos}
+            return datos[0]
+        return {}
+    return datos if isinstance(datos, dict) else {}
 async def generar_con_respaldo(client, contents, temperature=0.0):
     """
     Reintenta automáticamente ante picos de demanda (503 / 429) y rota entre modelos
@@ -496,8 +505,9 @@ async def clasificar_factura_multi_item(
         resultado = limpiar_json(resp_2.text)
 
         codigos_locales = {fila.get("subpartida") for fila in subpartidas_db}
-        for it in resultado.get("items_clasificados", []):
-            it["verificado_en_bd_local"] = it.get("subpartida_10_digitos") in codigos_locales
+       for it in resultado.get("items_clasificados", []):
+    if isinstance(it, dict):
+        it["verificado_en_bd_local"] = it.get("subpartida_10_digitos") in codigos_locales
 
         resultado["documentos_analizados"] = nombres_archivos
         return resultado
