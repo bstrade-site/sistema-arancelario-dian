@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import asyncio
 import tempfile
 import traceback
 import httpx
@@ -12,7 +13,7 @@ from typing import List
 from google import genai
 from google.genai import types
 
-app = FastAPI(title="Motor Neuro-Simbólico de Clasificación y Cumplimiento DIAN v3.0")
+app = FastAPI(title="Motor Neuro-Simbólico de Clasificación y Cumplimiento DIAN v3.1")
 
 app.add_middleware(
     CORSMiddleware,
@@ -25,7 +26,15 @@ app.add_middleware(
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+
+# Lista de modelos de respaldo automático si el principal tiene alta demanda (Error 503 / 429)
+MODELOS_RESPALDO = [
+    GEMINI_MODEL,
+    "gemini-3.5-flash",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
+]
 
 def sb_headers():
     headers = {
@@ -44,6 +53,48 @@ def limpiar_json(texto: str) -> dict:
         if limpio.endswith("```"):
             limpio = limpio[:-3]
     return json.loads(limpio.strip())
+
+async def generar_con_respaldo(client, contents, temperature=0.0):
+    """
+    Reintenta automáticamente ante picos de demanda (503 / 429) y rota entre modelos
+    disponibles para que la agencia nunca quede bloqueada por tráfico de Google.
+    """
+    ultimo_error = None
+    # Probar primero 2 intentos en el modelo principal con pausa breve, luego rotar respaldos
+    secuencia_intentos = [
+        (GEMINI_MODEL, 2),
+        (GEMINI_MODEL, 4),
+        ("gemini-3.5-flash", 3),
+        ("gemini-3-flash-preview", 3),
+        ("gemini-3.1-flash-lite-preview", 3),
+        (GEMINI_MODEL, 6),
+    ]
+
+    for modelo, espera in secuencia_intentos:
+        try:
+            resp = client.models.generate_content(
+                model=modelo,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    temperature=temperature,
+                    response_mime_type="application/json"
+                )
+            )
+            if resp and resp.text:
+                return resp
+        except Exception as e:
+            ultimo_error = e
+            msg = str(e).upper()
+            # Si el modelo de respaldo no existe en esta cuenta (404), saltar de inmediato al siguiente sin esperar
+            if "404" in msg or "NOT_FOUND" in msg or "NO LONGER AVAILABLE" in msg:
+                continue
+            # Si es alta demanda (503), cuota temporal (429) o timeout, esperar y reintentar
+            if "503" in msg or "UNAVAILABLE" in msg or "429" in msg or "RESOURCE_EXHAUSTED" in msg or "DEADLINE" in msg:
+                await asyncio.sleep(espera)
+                continue
+            raise e
+
+    raise ultimo_error
 
 async def cargar_archivos_en_partes(client, archivos: List[UploadFile]):
     partes_entrada = []
@@ -98,7 +149,7 @@ def limpiar_temporales(rutas_temp, archivos_remotos):
 def estado_servidor():
     return {
         "estado": "activo",
-        "version": "3.0-multi-item-facturas",
+        "version": "3.1-anti-503",
         "modelo": GEMINI_MODEL,
         "variables_ok": bool(SUPABASE_URL and SUPABASE_KEY and GEMINI_API_KEY)
     }
@@ -175,11 +226,7 @@ async def clasificar_mercancia(
         }}
         """
 
-        resp_1 = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=partes_entrada + [prompt_fase_1],
-            config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json")
-        )
+        resp_1 = await generar_con_respaldo(client, partes_entrada + [prompt_fase_1], temperature=0.0)
         perfil = limpiar_json(resp_1.text)
         capitulos = list(set(perfil.get("capitulos_candidatos", [])))
         if subpartida_cliente and len(subpartida_cliente.strip()) >= 2 and subpartida_cliente.strip()[:2].isdigit():
@@ -269,11 +316,7 @@ async def clasificar_mercancia(
         }}
         """
 
-        resp_2 = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=partes_entrada + [prompt_fase_2],
-            config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json")
-        )
+        resp_2 = await generar_con_respaldo(client, partes_entrada + [prompt_fase_2], temperature=0.0)
         resultado = limpiar_json(resp_2.text)
         resultado["documentos_analizados"] = nombres_archivos
         return resultado
@@ -305,7 +348,6 @@ async def clasificar_factura_multi_item(
         client = genai.Client(api_key=GEMINI_API_KEY)
         partes_entrada, nombres_archivos, archivos_remotos, rutas_temp = await cargar_archivos_en_partes(client, archivos)
 
-        # FASE 1: Extraer TODOS los ítems de la Factura/Packing List + Evaluar RGI 2a, Cap. 98, RGI 3b y RGI 5b
         prompt_extraccion = f"""
         Eres un Auditor Jefe de Arancel y Valoración de una Agencia de Aduanas Nivel 1 en Colombia (DIAN).
         Analiza íntegramente las Facturas Comerciales, Packing Lists y documentos adjuntos ({", ".join(nombres_archivos) if nombres_archivos else "texto suministrado"}).
@@ -333,8 +375,8 @@ async def clasificar_factura_multi_item(
           "proveedor": "...",
           "moneda_y_total": "...",
           "incoterm": "...",
-          "analisis_conjunto_rgi2a_ckd": "Explicación jurídica clara de por qué aplica o NO aplica RGI 2a (vehículo/máquina desmontada) ni Capítulo 98 (CKD), y advertencia sobre fraccionamiento de BLs si aplica.",
-          "inconsistencias_factura_vs_packing": ["Lista de discrepancias entre CI y PL (bultos, pesos por ítem faltantes, etc.)"],
+          "analisis_conjunto_rgi2a_ckd": "...",
+          "inconsistencias_factura_vs_packing": ["..."],
           "partidas_4_digitos_a_consultar": ["87.14", "87.08", "85.37", "73.20", "70.09", "40.11", "85.12", "85.36", "85.04", "85.44", "90.29", "44.15"],
           "items_detectados": [
             {{
@@ -350,11 +392,7 @@ async def clasificar_factura_multi_item(
         }}
         """
 
-        resp_1 = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=partes_entrada + [prompt_extraccion],
-            config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json")
-        )
+        resp_1 = await generar_con_respaldo(client, partes_entrada + [prompt_extraccion], temperature=0.0)
         fase1 = limpiar_json(resp_1.text)
         partidas_raw = fase1.get("partidas_4_digitos_a_consultar", [])
 
@@ -366,8 +404,7 @@ async def clasificar_factura_multi_item(
                 partidas_fmt.append(f'"{digs[:2]}.{digs[2:4]}"')
                 capitulos_set.add(f'"{digs[:2]}"')
 
-        # FASE 2: Traer de Supabase TODAS las subpartidas exactas de esas partidas + Requisitos VUCE
-        subpartidas_db, requisitos_db = [], []
+        subpartidas_db, notas_db, requisitos_db = [], [], []
         async with httpx.AsyncClient(timeout=25.0) as http:
             if partidas_fmt:
                 parts_str = ",".join(list(set(partidas_fmt)))
@@ -378,6 +415,15 @@ async def clasificar_factura_multi_item(
                 if r_aran.status_code == 200:
                     subpartidas_db = r_aran.json()
 
+            if capitulos_set:
+                caps_str = ",".join(list(capitulos_set))
+                r_not = await http.get(
+                    f"{SUPABASE_URL}/rest/v1/notas_legales?codigo_referencia=in.({caps_str})&select=*",
+                    headers=sb_headers()
+                )
+                if r_not.status_code == 200:
+                    notas_db = r_not.json()
+
             r_req = await http.get(
                 f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?select=*&limit=350",
                 headers=sb_headers()
@@ -385,7 +431,6 @@ async def clasificar_factura_multi_item(
             if r_req.status_code == 200:
                 requisitos_db = r_req.json()
 
-        # FASE 3: Clasificación Determinista Línea por Línea + Vistos Buenos por Ítem
         prompt_clasificacion_items = f"""
         Actúa como Comité Técnico de Clasificación y Cumplimiento Aduanero DIAN (Colombia - Decreto 1881 de 2021, Circular 004 de 2024 MinCIT/VUCE y Ley 2586 de 2026).
 
@@ -396,6 +441,9 @@ async def clasificar_factura_multi_item(
         - Destino/ensamble indicado: {descripcion} | {contexto_clasificador}
         - País de origen: {pais_origen} | Estado: {estado_mercancia}
 
+        NOTAS LEGALES DE SECCIÓN Y CAPÍTULO EN SUPABASE:
+        {json.dumps(notas_db, ensure_ascii=False)}
+
         CATÁLOGO OFICIAL DE SUBPARTIDAS VIGENTES EN SUPABASE (ELIGE ÚNICAMENTE CÓDIGOS REALES DE ESTA LISTA SIEMPRE QUE ESTÉN PRESENTES):
         {json.dumps(subpartidas_db, ensure_ascii=False)}
 
@@ -404,10 +452,9 @@ async def clasificar_factura_multi_item(
 
         INSTRUCCIONES OBLIGATORIAS PARA CLASIFICAR CADA ÍTEM DE LA FACTURA:
         1. Devuelve el 100% de los ítems de la factura en 'items_clasificados', uno por uno, en el mismo orden.
-        2. Si un ítem es una agrupación heterogénea (ej. "Electrical components" con faro, switch, convertidor, cable, instrumento, manigueta), NO inventes una sola subpartida falsa con certeza VERDE: pon 'requiere_desglose_factura': true, 'semaforo_certeza': 'ROJO', indica la subpartida principal referencial y lista en 'subpartidas_desglose_obligatorio' el código exacto de 10 dígitos de cada subcomponente que el proveedor debe separar en la factura comercial (o separar en reconocimiento previo de mercancías).
-        3. Si un ítem es el envase/embalaje normal de transporte facturado por separado (ej. "wooden box" / caja de madera donde viaja la carga), aplica **RGI 5b** y **Valoración Aduanera OMC**: explica claramente que NO se declara en subpartida propia sino que se clasifica con las mercancías contenidas prorrateando su valor en aduana (e informa su código propio ej. 4415.10.00.00 solo como referencia si viniera vacía, exigiendo sello fitosanitario **NIMF-15 ante el ICA**).
-        4. Si hay dualidad técnica por falta de ficha (ej. partes de triciclo eléctrico/motocarro entre `87.14` tipo motocicleta con manubrio/horquilla `87.11` vs `87.08` tipo vehículo automóvil `87.04`, o llantas montadas en el rin vs neumáticos sueltos `40.11` sujetos a **ANLA SRS Anexo 23** y Reglamento Técnico SIC), pon certeza **AMARILLO**, asigna la subpartida más precisa según los indicios de la factura (ej. *Ram's horn* y *Chain wheel reduction* apuntan a arquitectura `87.11` -> partes `87.14`) y explica exactamente la alternativa y qué verificar físicamente.
-        5. Para cada ítem indica claramente: Gravamen %, IVA %, Vistos Buenos / Certificados obligatorios y Entidad exacta (ANLA, SIC, ICA, INVIMA, MinTransporte, etc.), y los campos de Descripción Mínima (Res. 057 de 2015).
+        2. Si un ítem es una agrupación heterogénea (ej. "Electrical components" con faro, switch, convertidor, cable, instrumento, manigueta), pon 'requiere_desglose_factura': true, 'semaforo_certeza': 'ROJO', indica la subpartida principal referencial y lista en 'subpartidas_desglose_obligatorio' el código exacto de 10 dígitos de cada subcomponente que debe separarse en factura o en reconocimiento previo.
+        3. Si un ítem es el envase/embalaje normal de transporte facturado por separado (ej. "wooden box"), marca 'tratamiento_rgi5b_embalaje': true, explica que por **RGI 5b y Valoración OMC** NO se declara aparte sino que se clasifica con las mercancías contenidas prorrateando su valor en aduana, y exige sello fitosanitario **NIMF-15 (ICA)**.
+        4. Si hay dualidad técnica (ej. partes de triciclo/motocarro entre `87.14` tipo motocicleta con manubrio/horquilla `87.11` vs `87.08` tipo vehículo automóvil `87.04`, o ruedas con llanta ya montada en rin vs neumáticos sueltos `40.11` sujetos a **ANLA SRS Anexo 23** y Reglamento Técnico SIC), pon certeza **AMARILLO** y explica exactamente qué verificar físicamente.
 
         Devuelve EXCLUSIVAMENTE un JSON válido con esta estructura exacta:
         {{
@@ -420,39 +467,34 @@ async def clasificar_factura_multi_item(
             "total_items_factura": 11,
             "dictamen_rgi2a_y_cap98_ckd": "...",
             "inconsistencias_factura_vs_packing": ["..."],
-            "recomendaciones_operativas_puerto": ["Acciones obligatorias antes de presentar declaración (reconocimiento previo, desglose factura, NIMF-15, pesos netos por ítem, etc.)"]
+            "recomendaciones_operativas_puerto": ["..."]
           }},
           "items_clasificados": [
             {{
               "item_nro": 1,
-              "producto_factura": "Nombre en factura + traducción técnica",
-              "cantidad_y_valor": "Ej: 7 sets | USD 600.00 c/u | Total USD 4,200.00",
+              "producto_factura": "...",
+              "cantidad_y_valor": "...",
               "subpartida_10_digitos": "XXXX.XX.XX.XX",
-              "descripcion_arancelaria": "Texto oficial DIAN",
+              "descripcion_arancelaria": "...",
               "verificado_en_bd_local": true,
               "requiere_desglose_factura": false,
               "tratamiento_rgi5b_embalaje": false,
               "semaforo_certeza": "VERDE | AMARILLO | ROJO",
               "porcentaje_confianza": 90,
-              "sustento_tecnico_rgi": "Explicación concisa pero rigurosa (RGI 1, Nota 2 Sección XVII, RGI 6, etc.) y alternativa descartada",
+              "sustento_tecnico_rgi": "...",
               "subpartidas_desglose_obligatorio": [],
-              "gravamen": "Ej: 5% o 15% o 0%",
+              "gravamen": "...",
               "iva": "19%",
-              "requisitos_vuce_y_puerto": "Nombre exacto del certificado/requisito y Entidad (ej. Libre sin VUCE / ANLA SRS Res. 1326/2017 / ICA NIMF-15 / Reglamento Técnico SIC)",
-              "descripcion_minima_res057": "Campos obligatorios para este ítem"
+              "requisitos_vuce_y_puerto": "...",
+              "descripcion_minima_res057": "..."
             }}
           ]
         }}
         """
 
-        resp_2 = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=partes_entrada + [prompt_clasificacion_items],
-            config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json")
-        )
+        resp_2 = await generar_con_respaldo(client, partes_entrada + [prompt_clasificacion_items], temperature=0.0)
         resultado = limpiar_json(resp_2.text)
 
-        # Verificación matemática real contra el set de códigos de Supabase
         codigos_locales = {fila.get("subpartida") for fila in subpartidas_db}
         for it in resultado.get("items_clasificados", []):
             it["verificado_en_bd_local"] = it.get("subpartida_10_digitos") in codigos_locales
