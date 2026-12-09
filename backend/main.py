@@ -28,14 +28,6 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
-# Lista de modelos de respaldo automático si el principal tiene alta demanda (Error 503 / 429)
-MODELOS_RESPALDO = [
-    GEMINI_MODEL,
-    "gemini-3.5-flash",
-    "gemini-3-flash-preview",
-    "gemini-3.1-flash-lite-preview",
-]
-
 def sb_headers():
     headers = {
         "apikey": SUPABASE_KEY,
@@ -50,26 +42,21 @@ def limpiar_json(texto: str) -> dict:
     limpio = texto.strip()
     if limpio.startswith("```"):
         limpio = limpio.split("\n", 1)[-1]
-        if limpio.rsplit("```", 1)[0]:
+        if "```" in limpio:
             limpio = limpio.rsplit("```", 1)[0]
     datos = json.loads(limpio.strip())
     if isinstance(datos, list):
         if len(datos) == 1 and isinstance(datos[0], dict):
             return datos[0]
         if len(datos) > 0 and isinstance(datos[0], dict):
-            # Si devolvió directamente la lista de ítems clasificados, envolverla en la estructura esperada
             if "subpartida_10_digitos" in datos[0] or "item_nro" in datos[0]:
                 return {"resumen_operacion": {}, "items_clasificados": datos}
             return datos[0]
         return {}
     return datos if isinstance(datos, dict) else {}
+
 async def generar_con_respaldo(client, contents, temperature=0.0):
-    """
-    Reintenta automáticamente ante picos de demanda (503 / 429) y rota entre modelos
-    disponibles para que la agencia nunca quede bloqueada por tráfico de Google.
-    """
     ultimo_error = None
-    # Probar primero 2 intentos en el modelo principal con pausa breve, luego rotar respaldos
     secuencia_intentos = [
         (GEMINI_MODEL, 2),
         (GEMINI_MODEL, 4),
@@ -94,10 +81,8 @@ async def generar_con_respaldo(client, contents, temperature=0.0):
         except Exception as e:
             ultimo_error = e
             msg = str(e).upper()
-            # Si el modelo de respaldo no existe en esta cuenta (404), saltar de inmediato al siguiente sin esperar
             if "404" in msg or "NOT_FOUND" in msg or "NO LONGER AVAILABLE" in msg:
                 continue
-            # Si es alta demanda (503), cuota temporal (429) o timeout, esperar y reintentar
             if "503" in msg or "UNAVAILABLE" in msg or "429" in msg or "RESOURCE_EXHAUSTED" in msg or "DEADLINE" in msg:
                 await asyncio.sleep(espera)
                 continue
@@ -158,7 +143,7 @@ def limpiar_temporales(rutas_temp, archivos_remotos):
 def estado_servidor():
     return {
         "estado": "activo",
-        "version": "3.1-anti-503",
+        "version": "3.1.1-clean",
         "modelo": GEMINI_MODEL,
         "variables_ok": bool(SUPABASE_URL and SUPABASE_KEY and GEMINI_API_KEY)
     }
@@ -192,9 +177,6 @@ async def auditar_cobertura_supabase():
         "detalle_completo": conteo_por_capitulo
     }
 
-# =====================================================================
-# MODO 1: CLASIFICACIÓN PROFUNDA DE UN PRODUCTO / EXPEDIENTE TÉCNICO
-# =====================================================================
 @app.post("/clasificar")
 async def clasificar_mercancia(
     descripcion: str = Form(...),
@@ -336,10 +318,6 @@ async def clasificar_mercancia(
     finally:
         limpiar_temporales(rutas_temp, archivos_remotos)
 
-
-# =====================================================================
-# MODO 2: CLASIFICACIÓN MASIVA DE FACTURA Y PACKING LIST MULTI-ÍTEM
-# =====================================================================
 @app.post("/clasificar-factura")
 async def clasificar_factura_multi_item(
     descripcion: str = Form(""),
@@ -378,7 +356,7 @@ async def clasificar_factura_multi_item(
            - Agrupaciones genéricas (ej. "Electrical components: switch, lamp, converter, cable, instrument..."): alerta obligación de DESGLOSAR individualmente porque NO califican como surtido RGI 3b para venta al por menor.
         5. Para cada ítem indica hasta 3 partidas de 4 dígitos candidatas (formato '87.14', '73.20', '85.37', etc.) para consultar el Arancel DIAN real en Supabase.
 
-        Devuelve EXCLUSIVAMENTE un JSON válido con esta estructura:
+        Devuelve EXCLUSIVAMENTE un JSON válido (un objeto JSON con llaves, NO una lista):
         {{
           "numero_factura": "...",
           "proveedor": "...",
@@ -462,10 +440,10 @@ async def clasificar_factura_multi_item(
         INSTRUCCIONES OBLIGATORIAS PARA CLASIFICAR CADA ÍTEM DE LA FACTURA:
         1. Devuelve el 100% de los ítems de la factura en 'items_clasificados', uno por uno, en el mismo orden.
         2. Si un ítem es una agrupación heterogénea (ej. "Electrical components" con faro, switch, convertidor, cable, instrumento, manigueta), pon 'requiere_desglose_factura': true, 'semaforo_certeza': 'ROJO', indica la subpartida principal referencial y lista en 'subpartidas_desglose_obligatorio' el código exacto de 10 dígitos de cada subcomponente que debe separarse en factura o en reconocimiento previo.
-        3. Si un ítem es el envase/embalaje normal de transporte facturado por separado (ej. "wooden box"), marca 'tratamiento_rgi5b_embalaje': true, explica que por **RGI 5b y Valoración OMC** NO se declara aparte sino que se clasifica con las mercancías contenidas prorrateando su valor en aduana, y exige sello fitosanitario **NIMF-15 (ICA)**.
-        4. Si hay dualidad técnica (ej. partes de triciclo/motocarro entre `87.14` tipo motocicleta con manubrio/horquilla `87.11` vs `87.08` tipo vehículo automóvil `87.04`, o ruedas con llanta ya montada en rin vs neumáticos sueltos `40.11` sujetos a **ANLA SRS Anexo 23** y Reglamento Técnico SIC), pon certeza **AMARILLO** y explica exactamente qué verificar físicamente.
+        3. Si un ítem es el envase/embalaje normal de transporte facturado por separado (ej. "wooden box"), marca 'tratamiento_rgi5b_embalaje': true, explica que por RGI 5b y Valoración OMC NO se declara aparte sino que se clasifica con las mercancías contenidas prorrateando su valor en aduana, y exige sello fitosanitario NIMF-15 (ICA).
+        4. Si hay dualidad técnica (ej. partes de triciclo/motocarro entre 87.14 tipo motocicleta con manubrio/horquilla 87.11 vs 87.08 tipo vehículo automóvil 87.04, o ruedas con llanta ya montada en rin vs neumáticos sueltos 40.11 sujetos a ANLA SRS Anexo 23 y Reglamento Técnico SIC), pon certeza AMARILLO y explica exactamente qué verificar físicamente.
 
-        Devuelve EXCLUSIVAMENTE un JSON válido con esta estructura exacta:
+        Devuelve EXCLUSIVAMENTE un objeto JSON válido (NO una lista) con esta estructura exacta:
         {{
           "resumen_operacion": {{
             "numero_factura": "...",
@@ -488,7 +466,7 @@ async def clasificar_factura_multi_item(
               "verificado_en_bd_local": true,
               "requiere_desglose_factura": false,
               "tratamiento_rgi5b_embalaje": false,
-              "semaforo_certeza": "VERDE | AMARILLO | ROJO",
+              "semaforo_certeza": "VERDE",
               "porcentaje_confianza": 90,
               "sustento_tecnico_rgi": "...",
               "subpartidas_desglose_obligatorio": [],
@@ -504,10 +482,10 @@ async def clasificar_factura_multi_item(
         resp_2 = await generar_con_respaldo(client, partes_entrada + [prompt_clasificacion_items], temperature=0.0)
         resultado = limpiar_json(resp_2.text)
 
-        codigos_locales = {fila.get("subpartida") for fila in subpartidas_db}
-       for it in resultado.get("items_clasificados", []):
-    if isinstance(it, dict):
-        it["verificado_en_bd_local"] = it.get("subpartida_10_digitos") in codigos_locales
+        codigos_locales = {fila.get("subpartida") for fila in subpartidas_db if isinstance(fila, dict)}
+        for it in resultado.get("items_clasificados", []):
+            if isinstance(it, dict):
+                it["verificado_en_bd_local"] = it.get("subpartida_10_digitos") in codigos_locales
 
         resultado["documentos_analizados"] = nombres_archivos
         return resultado
@@ -517,7 +495,6 @@ async def clasificar_factura_multi_item(
         return JSONResponse(status_code=500, content={"detail": f"Detalle técnico del servidor: {str(e)}"})
     finally:
         limpiar_temporales(rutas_temp, archivos_remotos)
-
 
 class RegistroHistorial(BaseModel):
     cliente_nit: str
