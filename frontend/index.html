@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CEXTAC · Consola de Clasificación y Cumplimiento Aduanero DIAN v3.0</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <style>
     @media print {
       .no-print { display: none !important; }
@@ -537,20 +537,53 @@
 
     function exportarFacturaCSV() {
       if (!ultimaFacturaResultado) return;
-      const encabezados = ["Item", "Producto_Factura", "Cantidad_y_Valor", "Subpartida_DIAN", "Descripcion_Arancelaria", "Certeza", "Gravamen", "IVA", "Requisitos_VUCE_Entidad", "Sustento_RGI", "Descripcion_Minima_Res057"];
-      const filas = (ultimaFacturaResultado.items_clasificados || []).map(it => [
-        it.item_nro,
-        it.producto_factura,
-        it.cantidad_y_valor,
-        it.subpartida_10_digitos,
-        it.descripcion_arancelaria,
-        `${it.semaforo_certeza} (${it.porcentaje_confianza}%)`,
-        it.gravamen,
-        it.iva,
-        it.requisitos_vuce_y_puerto,
-        `${it.sustento_tecnico_rgi || ""} ${(it.subpartidas_desglose_obligatorio || []).join(" ; ")}`,
-        it.descripcion_minima_res057
-      ].map(v => `"${String(v || "").replace(/"/g, '""').replace(/\n/g, " ")}"`).join(","));
+      const res = ultimaFacturaResultado.resumen_operacion || {};
+      const filasExcel = (ultimaFacturaResultado.items_clasificados || []).map(it => ({
+        "Ítem #": it.item_nro || "",
+        "Producto en Factura": it.producto_factura || "",
+        "Cantidad y Valor": it.cantidad_y_valor || "",
+        "Subpartida DIAN (10 Dígitos)": it.subpartida_10_digitos || "",
+        "Descripción Oficial Arancel": it.descripcion_arancelaria || "",
+        "Nivel de Certeza": `${it.semaforo_certeza || ""} (${it.porcentaje_confianza || ""}%)`,
+        "Validado en Supabase": it.verificado_en_bd_local ? "SÍ" : "Verificar MUISCA",
+        "Requiere Desglose / RGI 5b": it.requiere_desglose_factura ? "DESGLOSAR EN FACTURA" : (it.tratamiento_rgi5b_embalaje ? "EMBALAJE RGI 5b (PRORRATEAR VALOR)" : "Declaración Directa"),
+        "Gravamen Arancelario": it.gravamen || "",
+        "IVA": it.iva || "",
+        "Requisitos VUCE y Entidad": it.requisitos_vuce_y_puerto || "",
+        "Sustento Técnico RGI": it.sustento_tecnico_rgi || "",
+        "Subpartidas si requiere Desglose": (it.subpartidas_desglose_obligatorio || []).join(" | "),
+        "Descripción Mínima (Res. 057/2015)": it.descripcion_minima_res057 || ""
+      }));
+
+      const wb = XLSX.utils.book_new();
+
+      // Hoja 1: Sábana de Clasificación Línea por Línea
+      const wsItems = XLSX.utils.json_to_sheet(filasExcel);
+      wsItems["!cols"] = [
+        { wch: 8 }, { wch: 30 }, { wch: 26 }, { wch: 18 }, { wch: 38 },
+        { wch: 18 }, { wch: 16 }, { wch: 26 }, { wch: 14 }, { wch: 12 },
+        { wch: 42 }, { wch: 50 }, { wch: 40 }, { wch: 48 }
+      ];
+      XLSX.utils.book_append_sheet(wb, wsItems, "Sabana_Clasificacion");
+
+      // Hoja 2: Resumen Ejecutivo y Alertas de Puerto
+      const resumenFilas = [
+        { "Campo": "Factura Comercial", "Detalle": res.numero_factura || "" },
+        { "Campo": "Proveedor", "Detalle": res.proveedor || "" },
+        { "Campo": "Importador / NIT", "Detalle": res.importador || "" },
+        { "Campo": "País de Origen", "Detalle": res.pais_origen || "" },
+        { "Campo": "Total Factura", "Detalle": res.moneda_y_total || "" },
+        { "Campo": "Dictamen RGI 2a / CKD Cap. 98", "Detalle": res.dictamen_rgi2a_y_cap98_ckd || "" },
+        { "Campo": "Discrepancias Factura vs Packing", "Detalle": (res.inconsistencias_factura_vs_packing || []).join(" | ") },
+        { "Campo": "Recomendaciones antes del Levante", "Detalle": (res.recomendaciones_operativas_puerto || []).join(" | ") }
+      ];
+      const wsRes = XLSX.utils.json_to_sheet(resumenFilas);
+      wsRes["!cols"] = [{ wch: 34 }, { wch: 110 }];
+      XLSX.utils.book_append_sheet(wb, wsRes, "Auditoria_Operacion");
+
+      const numFac = (res.numero_factura || "Factura").replace(/[^a-zA-Z0-9_-]/g, "_");
+      XLSX.writeFile(wb, `Sabana_Arancelaria_CEXTAC_${numFac}.xlsx`);
+    }
 
       const csvContent = "\uFEFF" + [encabezados.join(","), ...filas].join("\n");
       const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
