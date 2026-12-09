@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Consola de Clasificación y Cumplimiento Aduanero DIAN v2.1</title>
+  <title>CEXTAC · Consola de Clasificación y Cumplimiento Aduanero DIAN v3.0</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     @media print {
@@ -16,10 +16,10 @@
 <body class="bg-slate-100 text-slate-800 min-h-screen">
 
   <header class="bg-slate-900 text-white py-4 px-6 shadow-md no-print">
-    <div class="max-w-6xl mx-auto flex flex-col md:flex-row justify-between items-center gap-3">
+    <div class="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-3">
       <div>
-        <h1 class="text-xl font-bold tracking-tight">⚖️ Consola de Clasificación y Cumplimiento en Puerto DIAN (v2.1)</h1>
-        <p class="text-xs text-slate-300">Arancel 10 Dígitos · Matriz VUCE / ANLA / ICA / INVIMA / SIC · RGI 1–6 · Ley 2586 de 2026</p>
+        <h1 class="text-xl font-bold tracking-tight">⚖️ Consola de Clasificación y Cumplimiento en Puerto DIAN (v3.0)</h1>
+        <p class="text-xs text-slate-300">Expediente Individual + Desglose Masivo de Facturas/Packing List · RGI 1–6 · VUCE · Ley 2586 de 2026</p>
       </div>
       <div class="flex items-center gap-2">
         <button onclick="abrirPanelCobertura()" class="text-xs bg-slate-700 hover:bg-slate-600 text-white font-semibold px-3 py-1.5 rounded-lg border border-slate-500">
@@ -32,9 +32,9 @@
     </div>
   </header>
 
-  <main class="max-w-6xl mx-auto p-4 md:p-6 space-y-6">
+  <main class="max-w-7xl mx-auto p-4 md:p-6 space-y-6">
 
-    <!-- PANEL AUDITOR DE CAPÍTULOS FALTANTES EN SUPABASE -->
+    <!-- PANEL COBERTURA SUPABASE -->
     <section id="panelCobertura" class="hidden bg-white rounded-xl shadow-md border-2 border-slate-300 p-5 no-print space-y-3">
       <div class="flex justify-between items-center border-b pb-2">
         <div>
@@ -45,21 +45,30 @@
       </div>
       <div class="flex gap-4 text-xs">
         <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-emerald-500 inline-block"></span> Completo (100% Arancel DIAN)</span>
-        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-amber-400 inline-block"></span> Parcial (solo algunas subpartidas)</span>
-        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-slate-200 inline-block"></span> Vacío (falta subir CSV)</span>
+        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-amber-400 inline-block"></span> Parcial</span>
+        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-slate-200 inline-block"></span> Vacío</span>
       </div>
       <div id="grillaCapitulos" class="grid grid-cols-8 sm:grid-cols-12 md:grid-cols-16 gap-1.5 text-center text-xs font-mono"></div>
     </section>
 
-    <!-- FORMULARIO DE ENTRADA -->
+    <!-- SELECTOR DE MODO DE TRABAJO -->
     <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 no-print">
-      <h2 class="text-lg font-bold text-slate-900 mb-4">1. Expediente Documental y Condiciones de Nacionalización</h2>
-      <form id="formClasificar" class="space-y-4">
+      <div class="flex flex-col sm:flex-row gap-2 mb-5 bg-slate-100 p-1.5 rounded-xl">
+        <button type="button" id="tabIndividual" onclick="cambiarModo('individual')"
+          class="flex-1 py-2.5 px-4 rounded-lg text-sm font-bold bg-slate-900 text-white shadow transition">
+          🔬 Modo 1: Producto Único (Expediente Técnico Profundo)
+        </button>
+        <button type="button" id="tabFactura" onclick="cambiarModo('factura')"
+          class="flex-1 py-2.5 px-4 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-200 transition">
+          📑 Modo 2: Factura y Packing List Multi-Ítem (Clasificar Todos los Ítems)
+        </button>
+      </div>
 
+      <form id="formClasificar" class="space-y-4">
         <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div>
             <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Importador / NIT</label>
-            <input type="text" id="cliente_nit" placeholder="Ej: Solar SAS - 901.234.567"
+            <input type="text" id="cliente_nit" placeholder="Ej: ZAZU COLOMBIA SAS - 901626658-1"
               class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-600 outline-none" />
           </div>
           <div>
@@ -75,7 +84,7 @@
               <option value="Usada / Remanufacturada">Usada / Remanufacturada (Alerta Licencia Previa)</option>
             </select>
           </div>
-          <div>
+          <div id="cajaSubpartidaCliente">
             <label class="block text-xs font-bold uppercase text-indigo-700 mb-1">🔍 Subpartida Cliente (Opcional)</label>
             <input type="text" id="subpartida_cliente" placeholder="Ej: 8430.10.00.00"
               class="w-full border-2 border-indigo-200 bg-indigo-50/40 rounded-lg px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-indigo-600 outline-none" />
@@ -83,7 +92,7 @@
         </div>
 
         <div>
-          <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Descripción Comercial / Técnica de la Mercancía *</label>
+          <label id="lblDescripcion" class="block text-xs font-bold uppercase text-slate-600 mb-1">Descripción Comercial / Técnica de la Mercancía *</label>
           <textarea id="descripcion" rows="3" required
             placeholder="Describe la mercancía, función principal, accesorios incluidos en factura, potencia o composición..."
             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-600 outline-none"></textarea>
@@ -92,15 +101,15 @@
         <div>
           <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Instrucciones o Criterio Técnico del Clasificador (Opcional)</label>
           <input type="text" id="contexto_clasificador"
-            placeholder="Ej: Confirmar todos los vistos buenos ANLA/ICA en puerto; viene con martillo de impacto instalado..."
+            placeholder="Ej: Todas las piezas se destinan a ensamblar triciclos eléctricos de carga (motocarros), el importador NO es ensambladora CKD..."
             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-600 outline-none" />
         </div>
 
         <div class="bg-slate-50 border-2 border-dashed border-slate-300 rounded-xl p-4">
           <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
             <div>
-              <label class="block text-sm font-bold text-slate-800">📎 Expediente Completo (PDFs y Fotos)</label>
-              <p class="text-xs text-slate-500">Agrega Catálogo, Manual, Fotos de Placa Motor, Certificados EPA/UE, Cartas fabricante y Factura.</p>
+              <label class="block text-sm font-bold text-slate-800">📎 Documentos Soporte (Factura Comercial, Packing List, Fichas, Fotos)</label>
+              <p class="text-xs text-slate-500">En Modo 2 sube la Factura Comercial + Packing List (y fichas si las hay) para auditar y clasificar cada línea.</p>
             </div>
             <label class="cursor-pointer bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow shrink-0">
               + Agregar Documentos / Fotos
@@ -119,21 +128,86 @@
       </form>
 
       <div id="mensajeCarga" class="hidden mt-4 p-4 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-900">
-        ⏳ <strong>Auditando documentos, validando subpartida DIAN y verificando vistos buenos VUCE / ANLA / ICA / SIC...</strong>
-        (Con múltiples PDFs grandes toma entre 35 y 75 segundos. Por favor espera).
+        ⏳ <strong>Procesando documentos, cruzando contra las 7.994 subpartidas de Supabase y auditando RGI / VUCE...</strong>
+        (En facturas con múltiples ítems el análisis línea por línea toma entre 35 y 75 segundos. Por favor espera).
       </div>
     </section>
 
-    <!-- DICTAMEN DE RESULTADOS -->
+    <!-- ========================================================== -->
+    <!-- PANEL DE RESULTADOS MODO 2: FACTURA MULTI-ÍTEM             -->
+    <!-- ========================================================== -->
+    <section id="panelResultadoFactura" class="hidden bg-white rounded-xl shadow-md border border-slate-200 p-6 space-y-6 print-box">
+      <div class="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-4 gap-4">
+        <div>
+          <p class="text-xs uppercase font-bold tracking-wider text-indigo-700">Sábana de Clasificación y Auditoría Aduanera Multi-Ítem · DIAN</p>
+          <h2 id="facTitulo" class="text-2xl font-extrabold text-slate-900 mt-0.5"></h2>
+          <p id="facSubtitulo" class="text-xs text-slate-600 mt-1"></p>
+        </div>
+        <div class="flex flex-wrap gap-2 no-print">
+          <button onclick="exportarFacturaCSV()" class="bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">
+            📥 Exportar Sábana a Excel (CSV)
+          </button>
+          <button onclick="guardarFacturaEnHistorial()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">
+            💾 Guardar Todos en Historial
+          </button>
+          <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">
+            🖨️ Imprimir Dictamen PDF
+          </button>
+        </div>
+      </div>
+
+      <!-- Dictamen RGI 2a / CKD Capítulo 98 -->
+      <div class="bg-indigo-50 border-l-4 border-indigo-600 p-4 rounded-r-lg">
+        <h3 class="text-sm font-bold text-indigo-950 mb-1">⚖️ Dictamen Jurídico de Conjunto (RGI 2a Ensamble / Desmontado vs. Capítulo 98 CKD vs. Partes Individuales)</h3>
+        <p id="facDictamenConjunto" class="text-sm text-indigo-900"></p>
+      </div>
+
+      <!-- Discrepancias Factura vs Packing List -->
+      <div id="facBloqueInconsistencias" class="hidden bg-red-50 border-l-4 border-red-600 p-4 rounded-r-lg">
+        <h3 class="text-sm font-bold text-red-900 mb-1">🚨 Discrepancias Detectadas entre Factura Comercial y Packing List</h3>
+        <ul id="facListaInconsistencias" class="list-disc list-inside text-sm text-red-900 space-y-1"></ul>
+      </div>
+
+      <!-- Tabla Maestra de Ítems Clasificados -->
+      <div class="border-2 border-slate-800 rounded-xl overflow-hidden">
+        <div class="bg-slate-900 text-white px-4 py-3 flex justify-between items-center">
+          <h3 class="text-sm font-bold uppercase tracking-wide">📋 Desglose Arancelario Línea por Línea (10 Dígitos DIAN)</h3>
+          <span class="text-xs text-slate-300 no-print">Haz clic en cualquier código si deseas ajustarlo manualmente</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-100 border-b text-slate-700 uppercase">
+                <th class="p-3">#</th>
+                <th class="p-3">Ítem en Factura / Cant. y Valor</th>
+                <th class="p-3">Subpartida DIAN</th>
+                <th class="p-3">Tributos</th>
+                <th class="p-3">Sustento Técnico RGI / Alertas de Desglose</th>
+                <th class="p-3">Requisitos VUCE / Entidad y Descripción Mínima</th>
+              </tr>
+            </thead>
+            <tbody id="tablaItemsFactura" class="divide-y divide-slate-200"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Recomendaciones Operativas antes de Declarar -->
+      <div class="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-r-lg">
+        <h3 class="text-sm font-bold text-amber-900 mb-1">⚠️ Plan de Acción Obligatorio antes del Levante en Puerto (Ley 2586 de 2026)</h3>
+        <ul id="facRecomendaciones" class="list-disc list-inside text-sm text-amber-900 space-y-1"></ul>
+      </div>
+    </section>
+
+    <!-- ========================================================== -->
+    <!-- PANEL DE RESULTADOS MODO 1: PRODUCTO INDIVIDUAL            -->
+    <!-- ========================================================== -->
     <section id="panelResultado" class="hidden bg-white rounded-xl shadow-md border border-slate-200 p-6 space-y-6 print-box">
       <div class="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-4 gap-4">
         <div>
           <p class="text-xs uppercase font-bold tracking-wider text-slate-500">Dictamen Técnico de Clasificación y Nacionalización · DIAN</p>
           <div class="flex flex-wrap items-center gap-3 mt-1">
             <span id="resSubpartida" class="text-3xl font-extrabold text-slate-900 font-mono"></span>
-            <button onclick="editarSubpartidaManual()" class="no-print text-xs text-blue-700 underline font-semibold">
-              ✏️ Ajustar código
-            </button>
+            <button onclick="editarSubpartidaManual()" class="no-print text-xs text-blue-700 underline font-semibold">✏️ Ajustar código</button>
             <span id="resSemaforo" class="px-3 py-1 rounded-full text-xs font-bold"></span>
           </div>
           <p id="resDescArancel" class="text-sm text-slate-700 mt-1 font-medium"></p>
@@ -141,22 +215,16 @@
           <p id="resFuenteBD" class="text-xs mt-1"></p>
         </div>
         <div class="flex gap-2 no-print">
-          <button id="btnGuardarHistorial" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">
-            💾 Aprobar y Guardar
-          </button>
-          <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">
-            🖨️ Descargar Dictamen PDF
-          </button>
+          <button id="btnGuardarHistorial" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">💾 Aprobar y Guardar</button>
+          <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">🖨️ Descargar Dictamen PDF</button>
         </div>
       </div>
 
-      <!-- Inconsistencias Documentales -->
       <div id="bloqueInconsistencias" class="hidden bg-red-50 border-l-4 border-red-600 p-4 rounded-r-lg">
-        <h3 class="text-sm font-bold text-red-900 mb-1">🚨 Inconsistencias Documentales Detectadas (Riesgo en Inspección DIAN / VUCE)</h3>
+        <h3 class="text-sm font-bold text-red-900 mb-1">🚨 Inconsistencias Documentales Detectadas</h3>
         <ul id="resInconsistencias" class="list-disc list-inside text-sm text-red-900 space-y-1"></ul>
       </div>
 
-      <!-- MATRIZ OBLIGATORIA DE CERTIFICADOS Y ENTIDADES PARA NACIONALIZACIÓN -->
       <div class="border-2 border-slate-800 rounded-xl overflow-hidden">
         <div class="bg-slate-900 text-white px-4 py-3 flex flex-col md:flex-row justify-between md:items-center gap-1">
           <h3 class="text-sm font-bold uppercase tracking-wide">🏛️ Matriz Obligatoria de Certificados, Vistos Buenos y Requisitos en Puerto</h3>
@@ -168,7 +236,7 @@
               <tr class="bg-slate-100 border-b text-slate-700 uppercase">
                 <th class="p-3">Estado</th>
                 <th class="p-3">Nombre Exacto del Certificado / Requisito</th>
-                <th class="p-3">Entidad y Canal de Trámite</th>
+                <th class="p-3">Entidad y Canal</th>
                 <th class="p-3">Norma Legal</th>
                 <th class="p-3">Momento Exigible</th>
                 <th class="p-3">Acción Operativa Agencia</th>
@@ -179,13 +247,11 @@
         </div>
       </div>
 
-      <!-- Juicio sobre Subpartida del Cliente -->
       <div id="bloqueHipotesisCliente" class="hidden bg-indigo-50 border-l-4 border-indigo-600 p-4 rounded-r-lg">
         <h3 class="text-sm font-bold text-indigo-950 mb-1">⚖️ Dictamen sobre la Subpartida Sugerida por el Cliente</h3>
         <p id="resHipotesisCliente" class="text-sm text-indigo-900"></p>
       </div>
 
-      <!-- Tributos y Perfil -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div class="border rounded-lg p-4 bg-slate-50">
           <h3 class="text-xs font-bold uppercase text-slate-500 mb-2">Liquidación Tributaria DIAN</h3>
@@ -196,12 +262,11 @@
         <div class="md:col-span-2 border rounded-lg p-4">
           <h3 class="text-xs font-bold uppercase text-slate-500 mb-2">Identificación Merceológica Integral</h3>
           <p class="text-xs mb-1"><strong>¿Qué es?:</strong> <span id="resQueEs"></span></p>
-          <p class="text-xs mb-1"><strong>¿Cómo está hecho / Configurado?:</strong> <span id="resComoHecho"></span></p>
-          <p class="text-xs"><strong>¿Para qué sirve? (Función Principal):</strong> <span id="resParaQue"></span></p>
+          <p class="text-xs mb-1"><strong>¿Cómo está hecho?:</strong> <span id="resComoHecho"></span></p>
+          <p class="text-xs"><strong>¿Para qué sirve?:</strong> <span id="resParaQue"></span></p>
         </div>
       </div>
 
-      <!-- Sustento RGI -->
       <div>
         <h3 class="text-sm font-bold uppercase text-slate-500 mb-2">Sustento Jurídico Paso a Paso (RGI 1 a 6 y Notas Legales)</h3>
         <div id="resRGI" class="space-y-2 text-sm bg-slate-50 p-4 rounded-lg border"></div>
@@ -211,13 +276,11 @@
         </div>
       </div>
 
-      <!-- Alertas adicionales -->
       <div class="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-r-lg">
-        <h3 class="text-sm font-bold text-amber-900 mb-1">📋 Checklist Final de Debida Diligencia antes de Declarar (Ley 2586/2026)</h3>
+        <h3 class="text-sm font-bold text-amber-900 mb-1">📋 Checklist Final de Debida Diligencia (Ley 2586/2026)</h3>
         <ul id="resAlertas" class="list-disc list-inside text-sm text-amber-900 space-y-1"></ul>
       </div>
 
-      <!-- Descripción Mínima -->
       <div class="bg-blue-50 border border-blue-200 rounded-lg p-4">
         <div class="flex justify-between items-center mb-1">
           <h3 class="text-sm font-bold text-blue-950">Borrador de Descripción Mínima (Resolución 057 de 2015)</h3>
@@ -242,8 +305,39 @@
     // 👇 VERIFICA QUE ESTA SEA TU URL REAL DE RENDER (SIN BARRA AL FINAL) 👇
     const API_URL = "https://motor-arancel-dian.onrender.com";
 
+    let modoActual = "individual";
     let ultimoResultado = null;
+    let ultimaFacturaResultado = null;
     let colaArchivos = [];
+    const MIN_OFICIAL_CAP = {"14":7,"43":14,"45":9,"46":11,"50":9,"65":11,"66":6,"67":8,"78":11,"79":12,"80":9,"98":9};
+
+    function cambiarModo(modo) {
+      modoActual = modo;
+      const tInd = document.getElementById("tabIndividual");
+      const tFac = document.getElementById("tabFactura");
+      const cajaSub = document.getElementById("cajaSubpartidaCliente");
+      const lblDesc = document.getElementById("lblDescripcion");
+      const txtDesc = document.getElementById("descripcion");
+      const btn = document.getElementById("btnClasificar");
+
+      if (modo === "factura") {
+        tFac.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold bg-indigo-700 text-white shadow transition";
+        tInd.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-200 transition";
+        cajaSub.classList.add("hidden");
+        lblDesc.textContent = "Contexto General de la Factura / Destino de las Mercancías *";
+        txtDesc.placeholder = "Ej: Factura de repuestos/piezas destinadas a ser ensambladas en un triciclo eléctrico de carga (motocarro) en Colombia...";
+        btn.textContent = "📑 Auditar Factura + Packing List y Clasificar Todos los Ítems a 10 Dígitos";
+        btn.className = "w-full bg-indigo-700 hover:bg-indigo-800 text-white font-bold py-3 px-6 rounded-lg transition shadow";
+      } else {
+        tInd.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold bg-slate-900 text-white shadow transition";
+        tFac.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-200 transition";
+        cajaSub.classList.remove("hidden");
+        lblDesc.textContent = "Descripción Comercial / Técnica de la Mercancía *";
+        txtDesc.placeholder = "Describe la mercancía, función principal, accesorios incluidos en factura, potencia o composición...";
+        btn.textContent = "Auditar Expediente, Clasificar y Generar Matriz de Requisitos en Puerto";
+        btn.className = "w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 px-6 rounded-lg transition shadow";
+      }
+    }
 
     document.getElementById("selectorArchivos").addEventListener("change", (e) => {
       for (const f of e.target.files) {
@@ -274,8 +368,6 @@
       renderizarArchivos();
     }
 
-    const MIN_OFICIAL_CAP = {"14":7,"43":14,"45":9,"46":11,"50":9,"65":11,"66":6,"67":8,"78":11,"79":12,"80":9,"98":9};
-
     async function abrirPanelCobertura() {
       const panel = document.getElementById("panelCobertura");
       const resumen = document.getElementById("resumenCobertura");
@@ -298,7 +390,7 @@
         }).join("");
         resumen.innerHTML = `Total subpartidas vigentes en tu Supabase: <strong>${d.total_subpartidas_cargadas}</strong> · Capítulos al 100%: <strong>${comp} de 97</strong> · Parciales: <strong>${parc}</strong> · Faltantes: <strong>${vac}</strong>`;
       } catch (e) {
-        resumen.textContent = "No se pudo consultar la cobertura. Verifica que Render esté en línea.";
+        resumen.textContent = "No se pudo consultar la cobertura.";
       }
     }
 
@@ -307,7 +399,7 @@
       try {
         const r = await fetch(`${API_URL}/`);
         if (r.ok) {
-          badge.textContent = "🟢 Motor v2.1 en Línea";
+          badge.textContent = "🟢 Motor v3.0 en Línea";
           badge.className = "text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 px-3 py-1 rounded-full";
           cargarHistorial();
         }
@@ -328,19 +420,31 @@
       formData.append("cliente_nit", document.getElementById("cliente_nit").value);
       formData.append("pais_origen", document.getElementById("pais_origen").value || "No especificado");
       formData.append("estado_mercancia", document.getElementById("estado_mercancia").value);
-      formData.append("subpartida_cliente", document.getElementById("subpartida_cliente").value);
       formData.append("contexto_clasificador", document.getElementById("contexto_clasificador").value);
 
+      if (modoActual === "individual") {
+        formData.append("subpartida_cliente", document.getElementById("subpartida_cliente").value);
+      }
       for (const f of colaArchivos) {
         formData.append("archivos", f);
       }
 
+      const endpoint = modoActual === "factura" ? "/clasificar-factura" : "/clasificar";
+
       try {
-        const resp = await fetch(`${API_URL}/clasificar`, { method: "POST", body: formData });
+        const resp = await fetch(`${API_URL}${endpoint}`, { method: "POST", body: formData });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.detail || "Error en clasificación");
-        ultimoResultado = data;
-        mostrarResultado(data);
+
+        if (modoActual === "factura") {
+          document.getElementById("panelResultado").classList.add("hidden");
+          ultimaFacturaResultado = data;
+          mostrarResultadoFactura(data);
+        } else {
+          document.getElementById("panelResultadoFactura").classList.add("hidden");
+          ultimoResultado = data;
+          mostrarResultado(data);
+        }
       } catch (err) {
         alert("Ocurrió un error al clasificar: " + err.message);
       } finally {
@@ -349,6 +453,143 @@
       }
     });
 
+    function mostrarResultadoFactura(d) {
+      const panel = document.getElementById("panelResultadoFactura");
+      panel.classList.remove("hidden");
+      const res = d.resumen_operacion || {};
+      const items = d.items_clasificados || [];
+
+      document.getElementById("facTitulo").textContent = `Factura ${res.numero_factura || "S/N"} · ${items.length} Ítems Auditados (${res.moneda_y_total || ""})`;
+      document.getElementById("facSubtitulo").textContent = `Proveedor: ${res.proveedor || "-"} · Importador: ${res.importador || "-"} · Origen: ${res.pais_origen || "-"} · Archivos: ${(d.documentos_analizados || []).join(" + ")}`;
+      document.getElementById("facDictamenConjunto").textContent = res.dictamen_rgi2a_y_cap98_ckd || "";
+
+      const inc = res.inconsistencias_factura_vs_packing || [];
+      const bInc = document.getElementById("facBloqueInconsistencias");
+      if (inc.length) {
+        bInc.classList.remove("hidden");
+        document.getElementById("facListaInconsistencias").innerHTML = inc.map(x => `<li>${x}</li>`).join("");
+      } else {
+        bInc.classList.add("hidden");
+      }
+
+      document.getElementById("tablaItemsFactura").innerHTML = items.map((it, idx) => {
+        let semCls = "bg-emerald-100 text-emerald-800";
+        if (it.semaforo_certeza === "AMARILLO") semCls = "bg-amber-100 text-amber-800";
+        else if (it.semaforo_certeza === "ROJO") semCls = "bg-red-100 text-red-800";
+
+        const desgloseHTML = (it.subpartidas_desglose_obligatorio && it.subpartidas_desglose_obligatorio.length)
+          ? `<div class="mt-2 p-2 bg-red-50 border border-red-200 rounded text-[11px] text-red-900"><strong>🚨 Desglosar en Factura:</strong><ul class="list-disc list-inside mt-0.5">${it.subpartidas_desglose_obligatorio.map(s => `<li>${s}</li>`).join("")}</ul></div>`
+          : "";
+
+        const tagEmbalaje = it.tratamiento_rgi5b_embalaje
+          ? `<span class="block mt-1 px-2 py-0.5 bg-purple-100 text-purple-900 font-bold rounded text-[10px]">📦 RGI 5b: Embalaje (Prorratear en Valor en Aduana)</span>`
+          : "";
+
+        const tagBD = it.verificado_en_bd_local
+          ? `<span class="text-[10px] text-emerald-700 font-semibold block">✅ Código en Supabase</span>`
+          : `<span class="text-[10px] text-amber-700 font-semibold block">ℹ️ Verificar dígito MUISCA</span>`;
+
+        return `
+          <tr class="hover:bg-slate-50 align-top">
+            <td class="p-3 font-bold text-slate-500">${it.item_nro || idx + 1}</td>
+            <td class="p-3">
+              <strong class="text-slate-900 block">${it.producto_factura || ""}</strong>
+              <span class="text-slate-500">${it.cantidad_y_valor || ""}</span>
+              ${tagEmbalaje}
+            </td>
+            <td class="p-3">
+              <button type="button" onclick="editarSubpartidaItemFactura(${idx})" class="font-mono text-sm font-extrabold text-blue-900 hover:underline text-left" title="Clic para editar código">
+                ${it.subpartida_10_digitos || ""} ✏️
+              </button>
+              <span class="block text-[11px] text-slate-600 mt-0.5">${it.descripcion_arancelaria || ""}</span>
+              <span class="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold ${semCls}">${it.semaforo_certeza} (${it.porcentaje_confianza || ""}%)</span>
+              ${tagBD}
+            </td>
+            <td class="p-3 whitespace-nowrap">
+              <div><strong>Arancel:</strong> ${it.gravamen || "-"}</div>
+              <div><strong>IVA:</strong> ${it.iva || "-"}</div>
+            </td>
+            <td class="p-3 text-slate-700 max-w-xs">
+              ${it.sustento_tecnico_rgi || ""}
+              ${desgloseHTML}
+            </td>
+            <td class="p-3 max-w-xs">
+              <div class="font-semibold text-slate-900 mb-1">🏛️ ${it.requisitos_vuce_y_puerto || ""}</div>
+              <div class="text-[11px] text-blue-900 bg-blue-50 p-1.5 rounded border border-blue-100 font-mono"><strong>Desc. Mín:</strong> ${it.descripcion_minima_res057 || ""}</div>
+            </td>
+          </tr>`;
+      }).join("");
+
+      const recs = res.recomendaciones_operativas_puerto || [];
+      document.getElementById("facRecomendaciones").innerHTML = recs.map(r => `<li>${r}</li>`).join("");
+      panel.scrollIntoView({ behavior: "smooth" });
+    }
+
+    function editarSubpartidaItemFactura(idx) {
+      if (!ultimaFacturaResultado) return;
+      const item = ultimaFacturaResultado.items_clasificados[idx];
+      const nueva = prompt(`Editar subpartida para Ítem #${item.item_nro} (${item.producto_factura}):`, item.subpartida_10_digitos);
+      if (nueva && nueva.trim()) {
+        item.subpartida_10_digitos = nueva.trim();
+        mostrarResultadoFactura(ultimaFacturaResultado);
+      }
+    }
+
+    function exportarFacturaCSV() {
+      if (!ultimaFacturaResultado) return;
+      const encabezados = ["Item", "Producto_Factura", "Cantidad_y_Valor", "Subpartida_DIAN", "Descripcion_Arancelaria", "Certeza", "Gravamen", "IVA", "Requisitos_VUCE_Entidad", "Sustento_RGI", "Descripcion_Minima_Res057"];
+      const filas = (ultimaFacturaResultado.items_clasificados || []).map(it => [
+        it.item_nro,
+        it.producto_factura,
+        it.cantidad_y_valor,
+        it.subpartida_10_digitos,
+        it.descripcion_arancelaria,
+        `${it.semaforo_certeza} (${it.porcentaje_confianza}%)`,
+        it.gravamen,
+        it.iva,
+        it.requisitos_vuce_y_puerto,
+        `${it.sustento_tecnico_rgi || ""} ${(it.subpartidas_desglose_obligatorio || []).join(" ; ")}`,
+        it.descripcion_minima_res057
+      ].map(v => `"${String(v || "").replace(/"/g, '""').replace(/\n/g, " ")}"`).join(","));
+
+      const csvContent = "\uFEFF" + [encabezados.join(","), ...filas].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const numFac = ultimaFacturaResultado.resumen_operacion?.numero_factura || "Factura";
+      a.href = url;
+      a.download = `Sabana_Arancelaria_${numFac}.csv`;
+      a.click();
+    }
+
+    async function guardarFacturaEnHistorial() {
+      if (!ultimaFacturaResultado) return;
+      const cli = document.getElementById("cliente_nit").value || ultimaFacturaResultado.resumen_operacion?.importador || "Cliente General";
+      const numFac = ultimaFacturaResultado.resumen_operacion?.numero_factura || "S/N";
+      const registros = (ultimaFacturaResultado.items_clasificados || []).map(it => ({
+        cliente_nit: `${cli} (Fact. ${numFac})`,
+        nombre_mercancia: `Ítem ${it.item_nro}: ${it.producto_factura}`,
+        subpartida_10_digitos: it.subpartida_10_digitos,
+        certeza: it.semaforo_certeza,
+        perfil_merceologico: { cantidad_valor: it.cantidad_y_valor },
+        sustento_rgi: it.sustento_tecnico_rgi || "",
+        liquidacion_y_vuce: { gravamen: it.gravamen, iva: it.iva, requisitos: it.requisitos_vuce_y_puerto }
+      }));
+
+      const r = await fetch(`${API_URL}/historial-lote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(registros)
+      });
+      if (r.ok) {
+        alert(`✅ Se guardaron los ${registros.length} ítems de la factura en la Base Histórica de tu Agencia.`);
+        cargarHistorial();
+      } else {
+        alert("No se pudo guardar el lote en el historial.");
+      }
+    }
+
+    // --- FUNCIONES MODO 1 (INDIVIDUAL) ---
     function mostrarResultado(d) {
       document.getElementById("panelResultado").classList.remove("hidden");
       document.getElementById("resSubpartida").textContent = d.subpartida_10_digitos;
@@ -366,31 +607,24 @@
       else sem.className = "px-3 py-1 rounded-full text-xs font-bold bg-red-100 text-red-800";
 
       const fuente = document.getElementById("resFuenteBD");
-      if (d.verificado_en_bd_local) {
-        fuente.textContent = "✅ Subpartida, Arancel, IVA y Vistos Buenos validados directamente contra tu Base Local Supabase.";
-        fuente.className = "text-xs mt-1 text-emerald-700 font-semibold";
-      } else {
-        fuente.textContent = "ℹ️ Esta subpartida aún no está cargada en tu tabla Supabase (usa el botón 'Ver Capítulos en Supabase' para subir ese capítulo).";
-        fuente.className = "text-xs mt-1 text-amber-700 font-semibold";
-      }
+      fuente.textContent = d.verificado_en_bd_local
+        ? "✅ Subpartida validada directamente contra tu Base Local Supabase."
+        : "ℹ️ Verificar código en perfil MUISCA DIAN.";
+      fuente.className = d.verificado_en_bd_local ? "text-xs mt-1 text-emerald-700 font-semibold" : "text-xs mt-1 text-amber-700 font-semibold";
 
       const incons = d.inconsistencias_documentales || [];
       const bInc = document.getElementById("bloqueInconsistencias");
       if (incons.length > 0) {
         bInc.classList.remove("hidden");
         document.getElementById("resInconsistencias").innerHTML = incons.map(i => `<li>${i}</li>`).join("");
-      } else {
-        bInc.classList.add("hidden");
-      }
+      } else bInc.classList.add("hidden");
 
-      // Renderizar Matriz de Requisitos en Puerto
       document.getElementById("resRegimenResumen").textContent = d.regimen_importacion_resumen || "Verificar VUCE";
       const matriz = d.matriz_requisitos_importacion || [];
       document.getElementById("tablaRequisitosPuerto").innerHTML = matriz.map(m => {
-        let badge = "bg-slate-100 text-slate-700";
+        let badge = "bg-emerald-50 text-emerald-800 font-semibold";
         if ((m.estado || "").includes("OBLIGATORIO")) badge = "bg-red-100 text-red-800 font-bold";
         else if ((m.estado || "").includes("CONDICIONAL")) badge = "bg-amber-100 text-amber-900 font-bold";
-        else badge = "bg-emerald-50 text-emerald-800 font-semibold";
         return `
           <tr class="hover:bg-slate-50 align-top">
             <td class="p-3"><span class="px-2 py-0.5 rounded text-[11px] inline-block ${badge}">${m.estado || ""}</span></td>
@@ -407,9 +641,7 @@
       if (subCli || (d.evaluacion_hipotesis_cliente && !d.evaluacion_hipotesis_cliente.includes("No se indicó"))) {
         bHip.classList.remove("hidden");
         document.getElementById("resHipotesisCliente").textContent = d.evaluacion_hipotesis_cliente;
-      } else {
-        bHip.classList.add("hidden");
-      }
+      } else bHip.classList.add("hidden");
 
       document.getElementById("resGravamen").textContent = d.liquidacion_tributaria?.gravamen_arancelario || "";
       document.getElementById("resIVA").textContent = d.liquidacion_tributaria?.iva || "";
@@ -427,7 +659,7 @@
       const alertas = d.alertas_y_preguntas_importador || [];
       document.getElementById("resAlertas").innerHTML = alertas.length
         ? alertas.map(a => `<li>${a}</li>`).join("")
-        : "<li>Expediente verificado. Archivar soportes para trazabilidad Ley 2586 de 2026.</li>";
+        : "<li>Expediente verificado.</li>";
 
       document.getElementById("panelResultado").scrollIntoView({ behavior: "smooth" });
     }
@@ -462,11 +694,9 @@
         body: JSON.stringify(payload)
       });
       if (r.ok) {
-        alert("✅ Clasificación y Matriz de Requisitos guardadas en tu Base Histórica.");
+        alert("✅ Clasificación guardada en tu Base Histórica.");
         cargarHistorial();
-      } else {
-        alert("No se pudo guardar en el historial.");
-      }
+      } else alert("No se pudo guardar en el historial.");
     });
 
     async function cargarHistorial() {
