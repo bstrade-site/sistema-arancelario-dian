@@ -246,6 +246,20 @@ def estado_servidor():
         "respaldo_groq_activo": bool(GROQ_API_KEY),
         "variables_ok": bool(SUPABASE_URL and SUPABASE_KEY and (GEMINI_API_KEY or GROQ_API_KEY))
     }
+@app.get("/health")
+async def keep_alive_render_y_supabase():
+    """Mantiene despiertos 24/7 tanto a Render como a la base PostgreSQL de Supabase."""
+    db_viva = False
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as http:
+            r = await http.get(
+                f"{SUPABASE_URL}/rest/v1/arancel_dian?select=subpartida&limit=1",
+                headers=sb_headers()
+            )
+            db_viva = (r.status_code == 200)
+    except Exception:
+        db_viva = False
+    return {"ok": True, "render": "awake", "supabase_db": "awake" if db_viva else "unreachable"}
 
 @app.get("/cobertura")
 async def auditar_cobertura_supabase():
