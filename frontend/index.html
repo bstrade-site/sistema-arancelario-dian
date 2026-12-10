@@ -1,12 +1,26 @@
+
 <!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CEXTAC · Consola de Clasificación y Cumplimiento Aduanero DIAN v3.3</title>
-  <script src="[https://cdn.tailwindcss.com](https://cdn.tailwindcss.com)"></script>
-  <script src="[https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js](https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js)"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
+    /* Respaldo nativo blindado: impide que la interfaz se desarme si falla el CDN externo */
+    .hidden { display: none !important; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: #f1f5f9;
+      color: #1e293b;
+      margin: 0;
+    }
+    header.topbar-fallback {
+      background-color: #0f172a;
+      color: #ffffff;
+      padding: 1rem 1.5rem;
+    }
     @media print {
       .no-print { display: none !important; }
       body { background: white !important; }
@@ -16,14 +30,14 @@
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen">
 
-  <header class="bg-slate-900 text-white py-4 px-6 shadow-md no-print">
+  <header class="topbar-fallback bg-slate-900 text-white py-4 px-6 shadow-md no-print">
     <div class="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-3">
       <div>
         <h1 class="text-xl font-bold tracking-tight">⚖️ Consola de Clasificación y Cumplimiento en Puerto DIAN (v3.3)</h1>
         <p class="text-xs text-slate-300">Multi-IA (Gemini + Groq) · Subsanación Documental y Juicio Comparativo · 7.994 Subpartidas · Circular 004/2024</p>
       </div>
       <div class="flex items-center gap-2">
-        <button onclick="abrirPanelCobertura()" class="text-xs bg-slate-700 hover:bg-slate-600 text-white font-semibold px-3 py-1.5 rounded-lg border border-slate-500">
+        <button type="button" onclick="abrirPanelCobertura()" class="text-xs bg-slate-700 hover:bg-slate-600 text-white font-semibold px-3 py-1.5 rounded-lg border border-slate-500 cursor-pointer">
           📊 Ver Capítulos en Supabase
         </button>
         <span id="estadoServidor" class="text-xs bg-amber-500/20 text-amber-300 border border-amber-400/40 px-3 py-1 rounded-full">
@@ -42,25 +56,25 @@
           <h2 class="text-base font-bold text-slate-900">📊 Estado de Capítulos Cargados en tu Base Local Supabase (Cap. 01 al 98)</h2>
           <p id="resumenCobertura" class="text-xs text-slate-600">Consultando base de datos...</p>
         </div>
-        <button onclick="document.getElementById('panelCobertura').classList.add('hidden')" class="text-xs font-bold text-slate-500 hover:text-slate-800">✕ Cerrar</button>
+        <button type="button" onclick="document.getElementById('panelCobertura').classList.add('hidden')" class="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer">✕ Cerrar</button>
       </div>
       <div class="flex gap-4 text-xs">
         <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-emerald-500 inline-block"></span> Completo (100% Arancel DIAN)</span>
         <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-amber-400 inline-block"></span> Parcial</span>
         <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-slate-200 inline-block"></span> Vacío</span>
       </div>
-      <div id="grillaCapitulos" class="grid grid-cols-8 sm:grid-cols-12 md:grid-cols-16 gap-1.5 text-center text-xs font-mono"></div>
+      <div id="grillaCapitulos" class="grid grid-cols-6 sm:grid-cols-10 md:grid-cols-12 gap-1.5 text-center text-xs font-mono"></div>
     </section>
 
     <!-- SELECTOR DE MODO DE TRABAJO -->
     <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 no-print">
       <div class="flex flex-col sm:flex-row gap-2 mb-5 bg-slate-100 p-1.5 rounded-xl">
         <button type="button" id="tabIndividual" onclick="cambiarModo('individual')"
-          class="flex-1 py-2.5 px-4 rounded-lg text-sm font-bold bg-slate-900 text-white shadow transition">
+          class="flex-1 py-2.5 px-4 rounded-lg text-sm font-bold bg-slate-900 text-white shadow transition cursor-pointer">
           🔬 Modo 1: Producto Único (Expediente Técnico Profundo)
         </button>
         <button type="button" id="tabFactura" onclick="cambiarModo('factura')"
-          class="flex-1 py-2.5 px-4 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-200 transition">
+          class="flex-1 py-2.5 px-4 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-200 transition cursor-pointer">
           📑 Modo 2: Factura y Packing List Multi-Ítem (Clasificar Todos los Ítems)
         </button>
       </div>
@@ -123,7 +137,7 @@
         </div>
 
         <button type="submit" id="btnClasificar"
-          class="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 px-6 rounded-lg transition shadow">
+          class="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 px-6 rounded-lg transition shadow cursor-pointer">
            Auditar Expediente, Clasificar y Generar Matriz de Requisitos en Puerto
         </button>
       </form>
@@ -145,13 +159,13 @@
           <p id="facSubtitulo" class="text-xs text-slate-600 mt-1"></p>
         </div>
         <div class="flex flex-wrap gap-2 no-print">
-          <button onclick="exportarFacturaCSV()" class="bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">
+          <button type="button" onclick="exportarFacturaCSV()" class="bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow cursor-pointer">
             📥 Exportar Sábana a Excel (.xlsx)
           </button>
-          <button onclick="guardarFacturaEnHistorial()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">
+          <button type="button" onclick="guardarFacturaEnHistorial()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow cursor-pointer">
             💾 Guardar Todos en Historial
           </button>
-          <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">
+          <button type="button" onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow cursor-pointer">
             🖨️ Imprimir Dictamen PDF
           </button>
         </div>
@@ -170,7 +184,7 @@
       <div class="border-2 border-slate-800 rounded-xl overflow-hidden">
         <div class="bg-slate-900 text-white px-4 py-3 flex flex-col sm:flex-row justify-between sm:items-center gap-1">
           <h3 class="text-sm font-bold uppercase tracking-wide">📋 Desglose Arancelario Línea por Línea (10 Dígitos DIAN)</h3>
-          <span class="text-xs text-amber-300 font-semibold no-print">💡 Usa el botón "🛠️ Subsanar / Comparar" en cualquier ítem para adjuntar ficha, aclarar dudas o comparar otra subpartida</span>
+          <span class="text-xs text-amber-300 font-semibold no-print">💡 Usa "🛠️ Subsanar / Comparar" en cualquier fila para adjuntar ficha, aclarar o comparar otra subpartida</span>
         </div>
         <div class="overflow-x-auto">
           <table class="w-full text-left border-collapse text-xs">
@@ -204,7 +218,7 @@
           <p class="text-xs uppercase font-bold tracking-wider text-slate-500">Dictamen Técnico de Clasificación y Nacionalización · DIAN</p>
           <div class="flex flex-wrap items-center gap-3 mt-1">
             <span id="resSubpartida" class="text-3xl font-extrabold text-slate-900 font-mono"></span>
-            <button onclick="editarSubpartidaManual()" class="no-print text-xs text-blue-700 underline font-semibold">✏️ Ajustar código</button>
+            <button type="button" onclick="editarSubpartidaManual()" class="no-print text-xs text-blue-700 underline font-semibold cursor-pointer">✏️ Ajustar código</button>
             <span id="resSemaforo" class="px-3 py-1 rounded-full text-xs font-bold"></span>
           </div>
           <p id="resDescArancel" class="text-sm text-slate-700 mt-1 font-medium"></p>
@@ -212,15 +226,14 @@
           <p id="resFuenteBD" class="text-xs mt-1"></p>
         </div>
         <div class="flex gap-2 no-print">
-          <button id="btnGuardarHistorial" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">💾 Aprobar y Guardar</button>
-          <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow">🖨️ Descargar Dictamen PDF</button>
+          <button type="button" id="btnGuardarHistorial" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow cursor-pointer">💾 Aprobar y Guardar</button>
+          <button type="button" onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow cursor-pointer">🖨️ Descargar Dictamen PDF</button>
         </div>
       </div>
 
       <div id="bloqueDocsSugeridosInd" class="hidden bg-amber-50 border-2 border-amber-400 p-4 rounded-xl no-print">
         <h3 class="text-sm font-bold text-amber-950 mb-1">📄 Documentos Técnicos Sugeridos por el Sistema para Alcanzar Certeza VERDE (Sin Inspección Física)</h3>
         <ul id="resDocsSugeridosInd" class="list-disc list-inside text-xs text-amber-900 space-y-1"></ul>
-        <p class="text-[11px] text-amber-800 mt-2">Puedes adjuntar arriba cualquiera de estos documentos o ingresar una Subpartida Sugerida para comparar y volver a auditar.</p>
       </div>
 
       <div id="bloqueInconsistencias" class="hidden bg-red-50 border-l-4 border-red-600 p-4 rounded-r-lg">
@@ -287,7 +300,7 @@
       <div class="bg-blue-50 border border-blue-200 rounded-lg p-4">
         <div class="flex justify-between items-center mb-1">
           <h3 class="text-sm font-bold text-blue-950">Borrador de Descripción Mínima (Resolución 057 de 2015)</h3>
-          <button onclick="copiarDescripcionMinima()" class="text-xs bg-blue-700 text-white px-2.5 py-1 rounded no-print">Copiar texto</button>
+          <button type="button" onclick="copiarDescripcionMinima()" class="text-xs bg-blue-700 text-white px-2.5 py-1 rounded no-print cursor-pointer">Copiar texto</button>
         </div>
         <p id="resDescMinima" class="text-sm font-mono text-blue-900"></p>
       </div>
@@ -297,16 +310,14 @@
     <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 no-print">
       <div class="flex justify-between items-center mb-4">
         <h2 class="text-lg font-bold text-slate-900">📚 Base Histórica de Clientes Aprobada</h2>
-        <button onclick="cargarHistorial()" class="text-xs text-blue-700 font-semibold hover:underline">Actualizar lista</button>
+        <button type="button" onclick="cargarHistorial()" class="text-xs text-blue-700 font-semibold hover:underline cursor-pointer">Actualizar lista</button>
       </div>
       <div id="tablaHistorial" class="text-sm text-slate-600 overflow-x-auto">Cargando historial...</div>
     </section>
 
   </main>
 
-  <!-- ========================================================================= -->
-  <!-- MODAL MEJORA 4: SUBSANAR ÍTEM / SUBIR FICHA / COMPARAR SUBPARTIDA SUGERIDA -->
-  <!-- ========================================================================= -->
+  <!-- MODAL MEJORA 4: SUBSANAR ÍTEM / SUBIR FICHA / COMPARAR SUBPARTIDA -->
   <div id="modalSubsanar" class="hidden fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4 no-print">
     <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto border-2 border-slate-800 p-6 space-y-4">
       <div class="flex justify-between items-start border-b pb-3">
@@ -315,10 +326,9 @@
           <h3 id="modTituloItem" class="text-lg font-extrabold text-slate-900 mt-0.5"></h3>
           <p id="modSubpartidaActual" class="text-xs font-mono text-slate-600"></p>
         </div>
-        <button onclick="cerrarModalSubsanar()" class="text-slate-400 hover:text-slate-800 font-bold text-lg">✕</button>
+        <button type="button" onclick="cerrarModalSubsanar()" class="text-slate-400 hover:text-slate-800 font-bold text-lg cursor-pointer">✕</button>
       </div>
 
-      <!-- Guía automática: qué documento pedir o qué pregunta responder -->
       <div class="bg-amber-50 border border-amber-300 rounded-xl p-3.5 space-y-2 text-xs">
         <div>
           <strong class="text-amber-950 block">📄 Documentos técnicos sugeridos para aclarar sin inspección física:</strong>
@@ -330,7 +340,6 @@
         </div>
       </div>
 
-      <!-- Vía 1: Comparación directa contra una Subpartida Sugerida -->
       <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3.5">
         <label class="block text-xs font-bold text-indigo-950 mb-1">⚖️ Vía 1 (Opcional): Ingresar Subpartida Sugerida para Juicio Comparativo (10 dígitos)</label>
         <input type="text" id="modSubpartidaSugerida" placeholder="Ej: 8708.50.11.00 o 8512.20.90.00"
@@ -338,15 +347,13 @@
         <p class="text-[11px] text-indigo-800 mt-1">El motor consultará ambos códigos en Supabase y determinará jurídicamente cuál es el correcto por RGI y Notas Legales.</p>
       </div>
 
-      <!-- Vía 2: Aclaración escrita del clasificador o respuesta del proveedor -->
       <div>
         <label class="block text-xs font-bold text-slate-700 mb-1">✍️ Vía 2 (Opcional): Aclaración Técnica / Respuesta del Proveedor o Desglose de Valores</label>
         <textarea id="modAclaracionTexto" rows="3"
-          placeholder="Ej: El proveedor confirma por correo que las llantas 4.50-12 ya vienen montadas e infladas sobre el rin de acero. / O pega aquí el desglose de precios unitarios del kit eléctrico para dividir la fila..."
+          placeholder="Ej: El proveedor confirma que las llantas 4.50-12 vienen montadas sobre el rin. / O escribe el desglose del kit eléctrico para dividir la fila..."
           class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-600 outline-none"></textarea>
       </div>
 
-      <!-- Vía 3: Subir documento técnico, factura desglosada, plano o foto exclusiva de este ítem -->
       <div class="bg-slate-50 border-2 border-dashed border-slate-300 rounded-xl p-3.5">
         <div class="flex justify-between items-center gap-2">
           <div>
@@ -366,11 +373,11 @@
       </div>
 
       <div class="flex justify-end gap-2 pt-2 border-t">
-        <button type="button" onclick="cerrarModalSubsanar()" class="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100">
+        <button type="button" onclick="cerrarModalSubsanar()" class="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer">
           Cancelar
         </button>
         <button type="button" id="btnEjecutarSubsanacion" onclick="ejecutarSubsanacionItem()"
-          class="bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold px-5 py-2.5 rounded-lg shadow">
+          class="bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold px-5 py-2.5 rounded-lg shadow cursor-pointer">
           ⚡ Re-Auditar Ítem y Determinar Subpartida Correcta
         </button>
       </div>
@@ -378,8 +385,8 @@
   </div>
 
   <script>
-    // 👇 VERIFICA QUE ESTA SEA TU URL REAL DE RENDER (SIN BARRA AL FINAL) 👇
-    const API_URL = "[https://motor-arancel-dian.onrender.com](https://motor-arancel-dian.onrender.com)";
+    // 👇 PEGA AQUÍ LA MISMA URL DE RENDER QUE PUSISTE EN CRON-JOB.ORG (SIN /health NI BARRA AL FINAL) 👇
+    const API_URL = "https://motor-arancel-dian.onrender.com";
 
     let modoActual = "individual";
     let ultimoResultado = null;
@@ -399,21 +406,21 @@
       const btn = document.getElementById("btnClasificar");
 
       if (modo === "factura") {
-        tFac.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold bg-indigo-700 text-white shadow transition";
-        tInd.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-200 transition";
+        tFac.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold bg-indigo-700 text-white shadow transition cursor-pointer";
+        tInd.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-200 transition cursor-pointer";
         cajaSub.classList.add("hidden");
         lblDesc.textContent = "Contexto General de la Factura / Destino de las Mercancías *";
         txtDesc.placeholder = "Ej: Factura de piezas destinadas a ensamblar un triciclo eléctrico de carga (motocarro); importador ordinario no CKD...";
         btn.textContent = "📑 Auditar Factura + Packing List y Clasificar Todos los Ítems a 10 Dígitos";
-        btn.className = "w-full bg-indigo-700 hover:bg-indigo-800 text-white font-bold py-3 px-6 rounded-lg transition shadow";
+        btn.className = "w-full bg-indigo-700 hover:bg-indigo-800 text-white font-bold py-3 px-6 rounded-lg transition shadow cursor-pointer";
       } else {
-        tInd.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold bg-slate-900 text-white shadow transition";
-        tFac.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-200 transition";
+        tInd.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold bg-slate-900 text-white shadow transition cursor-pointer";
+        tFac.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-200 transition cursor-pointer";
         cajaSub.classList.remove("hidden");
         lblDesc.textContent = "Descripción Comercial / Técnica de la Mercancía *";
         txtDesc.placeholder = "Describe la mercancía, función principal, accesorios incluidos en factura, potencia o composición...";
         btn.textContent = "Auditar Expediente, Clasificar y Generar Matriz de Requisitos en Puerto";
-        btn.className = "w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 px-6 rounded-lg transition shadow";
+        btn.className = "w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 px-6 rounded-lg transition shadow cursor-pointer";
       }
     }
 
@@ -434,7 +441,7 @@
       ul.innerHTML = colaArchivos.map((f, idx) => `
         <li class="flex justify-between items-center bg-white border border-slate-200 px-3 py-1.5 rounded-lg">
           <span>📄 <strong>${f.name}</strong> <span class="text-slate-400">(${(f.size / 1024 / 1024).toFixed(2)} MB)</span></span>
-          <button type="button" onclick="quitarArchivo(${idx})" class="text-red-600 hover:text-red-800 font-bold px-2">✕ Quitar</button>
+          <button type="button" onclick="quitarArchivo(${idx})" class="text-red-600 hover:text-red-800 font-bold px-2 cursor-pointer">✕ Quitar</button>
         </li>
       `).join("");
     }
@@ -444,7 +451,6 @@
       renderizarArchivos();
     }
 
-    // Archivos del modal de subsanación individual
     document.getElementById("modArchivosInput").addEventListener("change", (e) => {
       for (const f of e.target.files) {
         if (!colaArchivosModal.some(x => x.name === f.name && x.size === f.size)) colaArchivosModal.push(f);
@@ -462,7 +468,7 @@
       ul.innerHTML = colaArchivosModal.map((f, i) => `
         <li class="flex justify-between items-center bg-white border px-2.5 py-1 rounded">
           <span>📎 ${f.name}</span>
-          <button type="button" onclick="colaArchivosModal.splice(${i},1);renderizarArchivosModal();" class="text-red-600 font-bold">✕</button>
+          <button type="button" onclick="colaArchivosModal.splice(${i},1);renderizarArchivosModal();" class="text-red-600 font-bold cursor-pointer">✕</button>
         </li>
       `).join("");
     }
@@ -489,7 +495,7 @@
         }).join("");
         resumen.innerHTML = `Total subpartidas vigentes en tu Supabase: <strong>${d.total_subpartidas_cargadas}</strong> · Capítulos al 100%: <strong>${comp} de 97</strong> · Parciales: <strong>${parc}</strong> · Faltantes: <strong>${vac}</strong>`;
       } catch (e) {
-        resumen.textContent = "No se pudo consultar la cobertura.";
+        resumen.textContent = "Error conectando con Render. Revisa que API_URL coincida con tu URL de Render.";
       }
     }
 
@@ -502,9 +508,11 @@
           badge.textContent = info.respaldo_groq_activo ? "🟢 Motor v3.3 Multi-IA Activo" : "🟢 Motor v3.3 en Línea";
           badge.className = "text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 px-3 py-1 rounded-full";
           cargarHistorial();
+        } else {
+          badge.textContent = "🔴 Revisar API_URL";
         }
       } catch (e) {
-        badge.textContent = "🟡 Conectando con Render...";
+        badge.textContent = "🔴 Sin conexión a Render (Revisar API_URL)";
       }
     }
 
@@ -615,7 +623,7 @@
               <span class="block text-[11px] text-slate-600 mt-0.5">${it.descripcion_arancelaria || ""}</span>
               <span class="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold ${semCls}">${it.semaforo_certeza} (${it.porcentaje_confianza || ""}%)</span>
               ${tagBD}
-              <button type="button" onclick="abrirModalSubsanar(${idx})" class="no-print mt-2 block w-full text-center px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${btnSubCls}">
+              <button type="button" onclick="abrirModalSubsanar(${idx})" class="no-print mt-2 block w-full text-center px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${btnSubCls}">
                 ${btnSubTxt}
               </button>
             </td>
@@ -640,7 +648,6 @@
       document.getElementById("facRecomendaciones").innerHTML = recs.map(r => `<li>${r}</li>`).join("");
     }
 
-    // --- FUNCIONES DEL MODAL DE SUBSANACIÓN Y JUICIO COMPARATIVO (MEJORA 4) ---
     function abrirModalSubsanar(idx) {
       if (!ultimaFacturaResultado) return;
       idxItemSubsanando = idx;
@@ -702,7 +709,6 @@
 
         const nuevosItems = data.items_resultantes || [];
         if (nuevosItems.length > 0) {
-          // Reemplaza la fila original por la fila subsanada (o por las N filas si se desglosó un kit)
           ultimaFacturaResultado.items_clasificados.splice(idxItemSubsanando, 1, ...nuevosItems);
           mostrarResultadoFactura(ultimaFacturaResultado);
         }
@@ -791,7 +797,6 @@
       } else alert("No se pudo guardar el lote en el historial.");
     }
 
-    // --- FUNCIONES MODO 1 (INDIVIDUAL) ---
     function mostrarResultado(d) {
       document.getElementById("panelResultado").classList.remove("hidden");
       document.getElementById("resSubpartida").textContent = d.subpartida_10_digitos;
@@ -813,9 +818,7 @@
       if (d.semaforo_certeza !== "VERDE" && docsSug.length > 0) {
         bDocsSug.classList.remove("hidden");
         document.getElementById("resDocsSugeridosInd").innerHTML = docsSug.map(x => `<li>${x}</li>`).join("");
-      } else {
-        bDocsSug.classList.add("hidden");
-      }
+      } else bDocsSug.classList.add("hidden");
 
       const fuente = document.getElementById("resFuenteBD");
       fuente.textContent = d.verificado_en_bd_local
@@ -943,7 +946,7 @@
             </tbody>
           </table>`;
       } catch (e) {
-        cont.innerHTML = "<p class='text-slate-400'>Conecta tu URL de Render para ver el historial.</p>";
+        cont.innerHTML = "<p class='text-red-600 font-semibold'>No se pudo conectar con Render. Verifica que API_URL tenga tu dirección exacta de Render.</p>";
       }
     }
 
