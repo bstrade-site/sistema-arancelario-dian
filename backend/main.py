@@ -16,7 +16,7 @@ from typing import List
 from google import genai
 from google.genai import types
 
-app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.2")
+app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.3")
 
 app.add_middleware(
     CORSMiddleware,
@@ -42,6 +42,12 @@ def sb_headers():
         headers["Authorization"] = f"Bearer {SUPABASE_KEY}"
     return headers
 
+def normalizar_subpartida_10(codigo: str) -> str:
+    digs = re.sub(r"\D", "", str(codigo or ""))
+    if len(digs) == 10:
+        return f"{digs[:4]}.{digs[4:6]}.{digs[6:8]}.{digs[8:10]}"
+    return str(codigo or "").strip()
+
 def limpiar_json(texto: str) -> dict:
     limpio = texto.strip()
     if limpio.startswith("```"):
@@ -60,11 +66,6 @@ def limpiar_json(texto: str) -> dict:
     return datos if isinstance(datos, dict) else {}
 
 async def cargar_archivos_multimotor(client, archivos: List[UploadFile]):
-    """
-    Prepara los documentos simultáneamente para:
-    1) Google Gemini (PDF/Imagen nativo + Files API para >3.5MB)
-    2) Respaldo Groq Cloud (Texto extraído con pypdf + imágenes en Base64 para Llama-4 Vision)
-    """
     partes_gemini = []
     nombres_archivos = []
     archivos_remotos = []
@@ -83,7 +84,6 @@ async def cargar_archivos_multimotor(client, archivos: List[UploadFile]):
         nombres_archivos.append(f"{arc.filename} ({round(len(contenido)/1024, 1)} KB)")
         partes_gemini.append(f"[Documento adjunto: {arc.filename}]")
 
-        # Preparar respaldo independiente para Groq si Gemini cae
         if "pdf" in mime or arc.filename.lower().endswith(".pdf"):
             try:
                 lector = pypdf.PdfReader(io.BytesIO(contenido))
@@ -100,7 +100,6 @@ async def cargar_archivos_multimotor(client, archivos: List[UploadFile]):
             b64 = base64.b64encode(contenido).decode("utf-8")
             imagenes_b64_respaldo.append({"filename": arc.filename, "data_url": f"data:{mime};base64,{b64}"})
 
-        # Preparar canal principal Gemini
         if client:
             if len(contenido) > 3_500_000:
                 sufijo = os.path.splitext(arc.filename)[1] or ".pdf"
@@ -125,7 +124,6 @@ async def cargar_archivos_multimotor(client, archivos: List[UploadFile]):
     return partes_gemini, nombres_archivos, archivos_remotos, rutas_temp, respaldo_ctx
 
 async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
-    """Conmutación automática a Groq Cloud (Llama 4 Scout Vision / Llama 3.3 70B) si Google cae."""
     if not GROQ_API_KEY:
         raise RuntimeError("Google Gemini no disponible temporalmente y falta configurar GROQ_API_KEY en Render.")
 
@@ -133,7 +131,6 @@ async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
     imagenes = respaldo_ctx.get("imagenes", [])
     bloque_completo = f"{texto_docs}\n\n{prompt_texto}" if texto_docs else prompt_texto
 
-    # Limitar longitud de contexto seguro para plan gratuito Groq
     if len(bloque_completo) > 95000:
         bloque_completo = bloque_completo[:45000] + "\n...[recorte intermedio]...\n" + prompt_texto[-45000:]
 
@@ -142,7 +139,6 @@ async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
         "Content-Type": "application/json"
     }
 
-    # Si hay fotografías de placas/productos, usar Llama-4-Scout multimodal; si es texto/PDF, usar Llama-3.3-70B
     secuencia_groq = []
     if imagenes:
         contenido_vision = [{"type": "text", "text": bloque_completo[:60000]}]
@@ -182,10 +178,6 @@ async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
     raise RuntimeError(f"Fallo en respaldo Groq: {ultimo_err}")
 
 async def generar_con_respaldo(client, partes_gemini, prompt_texto: str, respaldo_ctx: dict, temperature=0.0):
-    """
-    Nivel 1: Google Gemini (rotación multi-modelo con auto-retry).
-    Nivel 2: Groq Cloud (failover automático multi-proveedor si Google entero falla).
-    """
     ultimo_error = None
     if client and GEMINI_API_KEY:
         secuencia_gemini = [
@@ -217,7 +209,6 @@ async def generar_con_respaldo(client, partes_gemini, prompt_texto: str, respald
                     continue
                 break
 
-    # Si Gemini falló en todos sus intentos, conmutar automáticamente a Groq Cloud
     if GROQ_API_KEY:
         return await llamar_groq_respaldo(prompt_texto, respaldo_ctx)
 
@@ -241,14 +232,14 @@ def limpiar_temporales(rutas_temp, archivos_remotos):
 def estado_servidor():
     return {
         "estado": "activo",
-        "version": "3.2-multi-proveedor-gemini-groq",
+        "version": "3.3-subsanacion-y-juicio-comparativo",
         "modelo_primario": GEMINI_MODEL,
         "respaldo_groq_activo": bool(GROQ_API_KEY),
         "variables_ok": bool(SUPABASE_URL and SUPABASE_KEY and (GEMINI_API_KEY or GROQ_API_KEY))
     }
+
 @app.get("/health")
 async def keep_alive_render_y_supabase():
-    """Mantiene despiertos 24/7 tanto a Render como a la base PostgreSQL de Supabase."""
     db_viva = False
     try:
         async with httpx.AsyncClient(timeout=8.0) as http:
@@ -385,6 +376,8 @@ async def clasificar_mercancia(
         NOTAS LEGALES: {json.dumps(notas_db, ensure_ascii=False)}
         RESOLUCIONES/HISTORIAL: {json.dumps(resoluciones_db, ensure_ascii=False)} / {json.dumps(historial_db, ensure_ascii=False)}
 
+        Si la certeza NO es VERDE (es AMARILLO o ROJO), debes indicar explícitamente en 'documentos_sugeridos_para_certeza' qué documento técnico exacto o fotografía pedirle al proveedor/importador (aunque no haya inspección previa) para llevar la clasificación al 100% de certeza.
+
         Devuelve EXCLUSIVAMENTE un objeto JSON válido:
         {{
           "subpartida_10_digitos": "XXXX.XX.XX.XX",
@@ -394,6 +387,7 @@ async def clasificar_mercancia(
           "porcentaje_confianza": 92,
           "evaluacion_hipotesis_cliente": "...",
           "inconsistencias_documentales": [],
+          "documentos_sugeridos_para_certeza": ["Ej: Ficha técnica con diagrama eléctrico...", "Catálogo con composición porcentual..."],
           "perfil_merceologico": {{
             "nombre_tecnico": "...",
             "que_es": "...",
@@ -427,12 +421,13 @@ async def clasificar_mercancia(
         txt_2, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_fase_2, respaldo_ctx, temperature=0.0)
         resultado = limpiar_json(txt_2)
 
-        # Sobrescribir determinísticamente Gravamen e IVA con la verdad oficial de Supabase
         mapa_aran = {f.get("subpartida"): f for f in subpartidas_db if isinstance(f, dict)}
-        cod_elegido = resultado.get("subpartida_10_digitos", "")
+        cod_elegido = normalizar_subpartida_10(resultado.get("subpartida_10_digitos", ""))
+        resultado["subpartida_10_digitos"] = cod_elegido
         if cod_elegido in mapa_aran:
             fila_oficial = mapa_aran[cod_elegido]
             resultado["verificado_en_bd_local"] = True
+            resultado["descripcion_arancelaria"] = fila_oficial.get("descripcion") or resultado.get("descripcion_arancelaria", "")
             resultado.setdefault("liquidacion_tributaria", {})
             if fila_oficial.get("tarifa_verificada"):
                 resultado["liquidacion_tributaria"]["gravamen_arancelario"] = f"{fila_oficial.get('gravamen')} (Verificado Decreto 1881/1131 en Supabase)"
@@ -563,7 +558,9 @@ async def clasificar_factura_multi_item(
         1. Devuelve el 100% de los ítems de la factura en 'items_clasificados', en el mismo orden.
         2. Si un ítem agrupa mercancías de distintas partidas (ej. "Electrical components" con faro, switch, convertidor, cable, instrumento), pon 'requiere_desglose_factura': true, 'semaforo_certeza': 'ROJO', y lista en 'subpartidas_desglose_obligatorio' los códigos de 10 dígitos de cada subcomponente.
         3. Si es envase/embalaje normal de transporte facturado aparte (ej. "wooden box"), pon 'tratamiento_rgi5b_embalaje': true, aplica RGI 5b (prorrateo en valor en aduana) y exige sello NIMF-15 (ICA).
-        4. Si hay dualidad técnica por falta de ficha/foto, pon certeza AMARILLO y explica exactamente qué verificar.
+        4. Para CADA ítem que quede en AMARILLO o ROJO (incluso si NO hay inspección previa ni fotografías), llena obligatoriamente:
+           - 'documentos_sugeridos_subsanacion': lista exacta de documentos que el clasificador puede pedirle al proveedor/importador para aclarar la subpartida sin abrir la carga (ej. "Factura comercial desglosada con valor unitario de cada componente eléctrico", "Plano explosivo / dibujo técnico del eje trasero indicando si incorpora diferencial", "Ficha técnica / catálogo del fabricante indicando si el neumático arriba montado en el rin o suelto").
+           - 'preguntas_tecnicas_subsanacion': 1 o 2 preguntas concretas que el analista puede responder por escrito para definir el código definitivo.
 
         Devuelve EXCLUSIVAMENTE un objeto JSON válido (NO una lista):
         {{
@@ -592,6 +589,9 @@ async def clasificar_factura_multi_item(
               "porcentaje_confianza": 90,
               "sustento_tecnico_rgi": "...",
               "subpartidas_desglose_obligatorio": [],
+              "documentos_sugeridos_subsanacion": [],
+              "preguntas_tecnicas_subsanacion": [],
+              "dictamen_comparativo_subpartida": "",
               "gravamen": "...",
               "iva": "19%",
               "requisitos_vuce_y_puerto": "...",
@@ -604,14 +604,15 @@ async def clasificar_factura_multi_item(
         txt_2, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_clasificacion_items, respaldo_ctx, temperature=0.0)
         resultado = limpiar_json(txt_2)
 
-        # Imponer determinísticamente Gravamen % e IVA oficial desde Supabase en cada ítem
         mapa_aran = {fila.get("subpartida"): fila for fila in subpartidas_db if isinstance(fila, dict)}
         for it in resultado.get("items_clasificados", []):
             if isinstance(it, dict):
-                cod = it.get("subpartida_10_digitos", "")
+                cod = normalizar_subpartida_10(it.get("subpartida_10_digitos", ""))
+                it["subpartida_10_digitos"] = cod
                 if cod in mapa_aran:
                     f_of = mapa_aran[cod]
                     it["verificado_en_bd_local"] = True
+                    it["descripcion_arancelaria"] = f_of.get("descripcion") or it.get("descripcion_arancelaria", "")
                     it["gravamen"] = f_of.get("gravamen") if f_of.get("tarifa_verificada") else f"{f_of.get('gravamen')} (Confirmar MUISCA)"
                     it["iva"] = f_of.get("iva", it.get("iva", "19%"))
                 else:
@@ -626,6 +627,192 @@ async def clasificar_factura_multi_item(
         return JSONResponse(status_code=500, content={"detail": f"Detalle técnico del servidor: {str(e)}"})
     finally:
         limpiar_temporales(rutas_temp, archivos_remotos)
+
+
+# =====================================================================
+# MEJORA 4: SUBSANACIÓN QUIRÚRGICA DE ÍTEM + JUICIO COMPARATIVO DE SUBPARTIDA
+# =====================================================================
+@app.post("/subsanar-item-factura")
+async def subsanar_item_individual(
+    item_actual_json: str = Form(...),
+    contexto_operacion: str = Form(""),
+    pais_origen: str = Form("No especificado"),
+    aclaracion_clasificador: str = Form(""),
+    subpartida_sugerida: str = Form(""),
+    archivos: List[UploadFile] = File(default=[])
+):
+    """
+    Recalcula un único ítem en ROJO/AMARILLO (o audita un código sugerido) usando:
+    1) Nuevos documentos soporte o fotos de ese ítem específico,
+    2) Respuestas técnicas escritas por el clasificador/cliente, y/o
+    3) Subpartida sugerida (10 dígitos) para juicio comparativo directo RGI contra la actual.
+    Si el usuario aporta el desglose de un kit heterogéneo, puede devolver múltiples filas desglosadas.
+    """
+    archivos_remotos, rutas_temp = [], []
+    try:
+        item_actual = json.loads(item_actual_json)
+        client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+        partes_gemini, nombres_archivos, archivos_remotos, rutas_temp, respaldo_ctx = await cargar_archivos_multimotor(client, archivos)
+
+        cod_actual = normalizar_subpartida_10(item_actual.get("subpartida_10_digitos", ""))
+        cod_sugerido = normalizar_subpartida_10(subpartida_sugerida) if subpartida_sugerida.strip() else ""
+
+        # Recolectar capítulos y partidas candidatas (actual + sugerida + desgloses previos)
+        codigos_interes = [cod_actual]
+        if cod_sugerido:
+            codigos_interes.append(cod_sugerido)
+        for s_desg in (item_actual.get("subpartidas_desglose_obligatorio") or []):
+            for m_c in re.findall(r"\d{4}[\.\s]?\d{2}[\.\s]?\d{2}[\.\s]?\d{2}", str(s_desg)):
+                codigos_interes.append(normalizar_subpartida_10(m_c))
+
+        # Paso rápido de IA si subieron documento nuevo o texto que apunte a otro capítulo diferente
+        prompt_radar = f"""
+        Ítem de factura a subsanar: {json.dumps(item_actual, ensure_ascii=False)}
+        Contexto general de factura: {contexto_operacion} | Origen: {pais_origen}
+        Nueva aclaración del clasificador: {aclaracion_clasificador or "Ninguna"}
+        Subpartida sugerida por el clasificador para comparar: {cod_sugerido or "Ninguna"}
+        Archivos soporte nuevos adjuntos: {", ".join(nombres_archivos) if nombres_archivos else "Ninguno"}
+
+        Indica hasta 6 partidas arancelarias de 4 dígitos (formato '87.14', '85.12', etc.) que deban consultarse en Supabase para resolver definitivamente este ítem (y/o su desglose y la comparación con la subpartida sugerida).
+        Devuelve EXCLUSIVAMENTE un objeto JSON: {{"partidas_4_digitos": ["87.14", "87.08"]}}
+        """
+        txt_rad, _ = await generar_con_respaldo(client, partes_gemini, prompt_radar, respaldo_ctx, temperature=0.0)
+        partidas_radar = limpiar_json(txt_rad).get("partidas_4_digitos", [])
+
+        partidas_fmt = set()
+        capitulos_set = set()
+        prefijos_4 = set()
+
+        for c in codigos_interes + partidas_radar:
+            digs = re.sub(r"\D", "", str(c))
+            if len(digs) >= 4:
+                partidas_fmt.add(f'"{digs[:2]}.{digs[2:4]}"')
+                capitulos_set.add(f'"{digs[:2]}"')
+                prefijos_4.add(digs[:4])
+
+        subpartidas_db, notas_db, requisitos_db = [], [], []
+        fila_sugerida_exacta = None
+        async with httpx.AsyncClient(timeout=20.0) as http:
+            if partidas_fmt:
+                r_aran = await http.get(
+                    f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({','.join(partidas_fmt)})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada,vistos_buenos_vuce&limit=800",
+                    headers=sb_headers()
+                )
+                if r_aran.status_code == 200:
+                    subpartidas_db = r_aran.json()
+
+            if cod_sugerido and len(re.sub(r"\D", "", cod_sugerido)) == 10:
+                r_sug = await http.get(
+                    f"{SUPABASE_URL}/rest/v1/arancel_dian?subpartida=eq.{cod_sugerido}&select=*",
+                    headers=sb_headers()
+                )
+                if r_sug.status_code == 200 and r_sug.json():
+                    fila_sugerida_exacta = r_sug.json()[0]
+
+            if capitulos_set:
+                r_not = await http.get(
+                    f"{SUPABASE_URL}/rest/v1/notas_legales?codigo_referencia=in.({','.join(capitulos_set)})&select=*",
+                    headers=sb_headers()
+                )
+                if r_not.status_code == 200:
+                    notas_db = r_not.json()
+
+            if prefijos_4:
+                or_req = ",".join([f"subpartida_prefijo.like.{p[:2]}*{p[2:4]}*" for p in prefijos_4])
+                r_req = await http.get(
+                    f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_req})&select=*&limit=800",
+                    headers=sb_headers()
+                )
+                if r_req.status_code == 200:
+                    requisitos_db = r_req.json()
+
+        prompt_subsanacion = f"""
+        Actúa como Comité Técnico de Clasificación Arancelaria de la DIAN (Colombia).
+        Estás resolviendo la SUBSANACIÓN TÉCNICA Y/O JUICIO COMPARATIVO DE SUBPARTIDA de un ítem específico de una Factura Comercial.
+
+        1. ESTADO ANTERIOR DEL ÍTEM:
+        {json.dumps(item_actual, ensure_ascii=False)}
+
+        2. NUEVA EVIDENCIA APORTADA POR EL CLASIFICADOR:
+        - Contexto de la operación: {contexto_operacion} | País de origen: {pais_origen}
+        - Aclaración técnica escrita: "{aclaracion_clasificador or 'No suministrada'}"
+        - Nuevos documentos/fotos subidos para este ítem: {", ".join(nombres_archivos) if nombres_archivos else "Ninguno"}
+        - SUBPARTIDA SUGERIDA POR EL USUARIO PARA COMPARAR: "{cod_sugerido or 'No se sugirió código alternativo'}"
+        - Datos oficiales en Supabase de la subpartida sugerida: {json.dumps(fila_sugerida_exacta, ensure_ascii=False) if fila_sugerida_exacta else "No ingresada o no existe con esos 10 dígitos en el Arancel DIAN vigente"}
+
+        3. BASE OFICIAL SUPABASE (SUBPARTIDAS VIGENTES, NOTAS LEGALES Y VUCE):
+        - Notas Legales: {json.dumps(notas_db, ensure_ascii=False)}
+        - Catálogo Subpartidas Vigentes: {json.dumps(subpartidas_db, ensure_ascii=False)}
+        - Requisitos VUCE: {json.dumps(requisitos_db, ensure_ascii=False)}
+
+        REGLAS ESTRICTAS DE DECISIÓN:
+        A) SI EL USUARIO INGRESÓ UNA 'SUBPARTIDA SUGERIDA' ({cod_sugerido or 'N/A'}):
+           Realiza un JUICIO COMPARATIVO RIGUROSO (RGI 1, Notas de Sección/Capítulo y RGI 6) entre la subpartida anterior ({cod_actual}), la sugerida ({cod_sugerido}) y cualquier tercera opción del catálogo Supabase:
+           - No le des la razón al usuario por complacencia: si su código sugerido viola una Nota Legal (ej. meter ballestas 73.20 o espejos 70.09 o controladores 85.37 en 87.08/87.14) o no existe en Supabase, RECHÁZALO con fundamento jurídico exacto.
+           - Si el código sugerido por el usuario ES técnicamente superior o correcto según la aclaración aportada, ACÉPTALO y actualiza la clasificación.
+           - Redacta el veredicto claro en 'dictamen_comparativo_subpartida'.
+        B) SI EL ÍTEM ERA UN CONJUNTO HETEROGÉNEO A DESGLOSAR (ej. "Electrical components") Y EL USUARIO SUBIÓ FACTURA/LISTA DESGLOSADA O PIDIÓ ABRIRLO EN SUS SUBCOMPONENTES:
+           Puedes devolver VARIOS objetos dentro de 'items_resultantes' (ej. `item_nro`: "6.1", "6.2", "6.3"...), cada uno con su propia subpartida de 10 dígitos en VERDE, tributos y VUCE. Si sigue siendo un solo ítem, devuelve una lista con 1 solo objeto en 'items_resultantes'.
+        C) Si con la nueva información o documento ya quedó despejada la duda técnica, sube 'semaforo_certeza' a "VERDE" (95%+) y deja vacías las listas de documentos pendientes. Si aún falta un dato indispensable, mantén AMARILLO/ROJO e indica exactamente qué documento adicional falta.
+
+        Devuelve EXCLUSIVAMENTE un objeto JSON válido con esta estructura:
+        {{
+          "resumen_subsanacion": "Síntesis ejecutiva de lo resuelto o del juicio comparativo entre subpartidas",
+          "items_resultantes": [
+            {{
+              "item_nro": "{item_actual.get('item_nro', 1)}",
+              "producto_factura": "...",
+              "cantidad_y_valor": "...",
+              "subpartida_10_digitos": "XXXX.XX.XX.XX",
+              "descripcion_arancelaria": "...",
+              "verificado_en_bd_local": true,
+              "requiere_desglose_factura": false,
+              "tratamiento_rgi5b_embalaje": false,
+              "semaforo_certeza": "VERDE",
+              "porcentaje_confianza": 96,
+              "sustento_tecnico_rgi": "...",
+              "dictamen_comparativo_subpartida": "Comparación directa entre código A vs código B (si aplica)",
+              "subpartidas_desglose_obligatorio": [],
+              "documentos_sugeridos_subsanacion": [],
+              "preguntas_tecnicas_subsanacion": [],
+              "gravamen": "...",
+              "iva": "19%",
+              "requisitos_vuce_y_puerto": "...",
+              "descripcion_minima_res057": "..."
+            }}
+          ]
+        }}
+        """
+
+        txt_res, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_subsanacion, respaldo_ctx, temperature=0.0)
+        resultado = limpiar_json(txt_res)
+
+        mapa_aran = {fila.get("subpartida"): fila for fila in subpartidas_db if isinstance(fila, dict)}
+        if fila_sugerida_exacta and fila_sugerida_exacta.get("subpartida"):
+            mapa_aran[fila_sugerida_exacta["subpartida"]] = fila_sugerida_exacta
+
+        for it in resultado.get("items_resultantes", []):
+            if isinstance(it, dict):
+                cod = normalizar_subpartida_10(it.get("subpartida_10_digitos", ""))
+                it["subpartida_10_digitos"] = cod
+                if cod in mapa_aran:
+                    f_of = mapa_aran[cod]
+                    it["verificado_en_bd_local"] = True
+                    it["descripcion_arancelaria"] = f_of.get("descripcion") or it.get("descripcion_arancelaria", "")
+                    it["gravamen"] = f_of.get("gravamen") if f_of.get("tarifa_verificada") else f"{f_of.get('gravamen')} (Confirmar MUISCA)"
+                    it["iva"] = f_of.get("iva", it.get("iva", "19%"))
+                else:
+                    it["verificado_en_bd_local"] = False
+
+        resultado["motor_ia_utilizado"] = motor_usado
+        return resultado
+
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"detail": f"Error al subsanar ítem: {str(e)}"})
+    finally:
+        limpiar_temporales(rutas_temp, archivos_remotos)
+
 
 class RegistroHistorial(BaseModel):
     cliente_nit: str
