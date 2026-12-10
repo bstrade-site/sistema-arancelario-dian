@@ -232,7 +232,7 @@ def limpiar_temporales(rutas_temp, archivos_remotos):
 def estado_servidor():
     return {
         "estado": "activo",
-        "version": "3.3-subsanacion-y-juicio-comparativo",
+        "version": "3.4-validador-casilla91-res057",
         "modelo_primario": GEMINI_MODEL,
         "respaldo_groq_activo": bool(GROQ_API_KEY),
         "variables_ok": bool(SUPABASE_URL and SUPABASE_KEY and (GEMINI_API_KEY or GROQ_API_KEY))
@@ -845,3 +845,132 @@ async def listar_historial():
     async with httpx.AsyncClient(timeout=15.0) as http:
         r = await http.get(f"{SUPABASE_URL}/rest/v1/historial_agencia?select=*&order=fecha_registro.desc&limit=60", headers=sb_headers())
         return r.json() if r.status_code == 200 else []
+        
+# =====================================================================
+# MEJORA 5: VALIDADOR ESTRICTO DE CASILLA 91 (RESOLUCIÓN 057 DE 2015)
+# =====================================================================
+class SolicitudValidarCasilla91(BaseModel):
+    subpartida_10_digitos: str
+    borrador_casilla_91: str
+    contexto_mercancia: str = ""
+    estado_mercancia: str = "Nueva"
+
+def seleccionar_prefijos_res057(subpartida: str):
+    digs = re.sub(r"\D", "", subpartida or "")
+    if len(digs) < 2:
+        return ["GENERAL"]
+    cap = int(digs[:2])
+    part4 = digs[:4]
+    prefijos = ["GENERAL"]
+    if 28 <= cap <= 39:
+        prefijos.append("28-38")
+    if part4 == "4011":
+        prefijos.append("4011")
+    if 50 <= cap <= 60:
+        prefijos.append("50-60")
+    if 61 <= cap <= 63:
+        prefijos.append("61-63")
+    if cap == 64:
+        prefijos.append("64")
+    if 72 <= cap <= 76:
+        prefijos.append("72-76")
+    if cap == 84:
+        prefijos.append("84")
+    if cap == 85:
+        prefijos.append("85")
+    if part4 in {"8701","8702","8703","8704","8705","8711"}:
+        prefijos.append("8701-8711")
+    if part4 in {"8708","8714"}:
+        prefijos.append("8708-8714")
+    if cap == 90:
+        prefijos.append("90")
+    return prefijos
+
+@app.post("/validar-casilla91")
+async def validar_descripcion_minima_casilla91(req: SolicitudValidarCasilla91):
+    """
+    Audita un borrador de Casilla 91 contra la Resolución 057 de 2015 MinCIT-DIAN,
+    detecta expresiones prohibidas, omisión de SERIAL/Marca/Referencia/Composición,
+    y genera el texto estructurado en MAYÚSCULAS listo para declaración MUISCA/SYGA.
+    """
+    try:
+        cod = normalizar_subpartida_10(req.subpartida_10_digitos)
+        borrador = (req.borrador_casilla_91 or "").strip()
+
+        # 1. Validaciones deterministas inmediatas (alertas duras DIAN)
+        alertas_duras = []
+        palabras_prohibidas = re.findall(r"\b(ETC\.?|VARIOS|ACCESORIOS EN GENERAL|REPUESTOS EN GENERAL|MISCELANEOS|ASSORTED)\b", borrador.upper())
+        if palabras_prohibidas:
+            alertas_duras.append(f"PALABRA PROHIBIDA EN CASILLA 91 DETECTADA ({', '.join(set(palabras_prohibidas))}): La DIAN rechaza descripciones abiertas o genéricas.")
+        if "MARCA" not in borrador.upper():
+            alertas_duras.append("Falta atributo explícito 'MARCA:' (si físicamente no ostenta marca, debe declararse expresamente 'MARCA: NO TIENE' o 'SIN MARCA').")
+        if not any(k in borrador.upper() for k in ("REF", "REFERENCIA", "MODELO", "PART")):
+            alertas_duras.append("Falta atributo explícito 'REFERENCIA:' o 'MODELO:' (si no trae, declarar 'REFERENCIA: NO TIENE' tras verificación física).")
+
+        # 2. Consultar en Supabase la descripción oficial de la subpartida y las reglas Res. 057/2015
+        prefijos = seleccionar_prefijos_res057(cod)
+        prefs_str = ",".join([f'"{p}"' for p in prefijos])
+        fila_arancel = {}
+        reglas_db = []
+
+        async with httpx.AsyncClient(timeout=15.0) as http:
+            r_a = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?subpartida=eq.{cod}&select=subpartida,descripcion,unidad_fisica_dian", headers=sb_headers())
+            if r_a.status_code == 200 and r_a.json():
+                fila_arancel = r_a.json()[0]
+
+            r_reg = await http.get(f"{SUPABASE_URL}/rest/v1/reglas_descripcion_minima?prefijo_arancel=in.({prefs_str})&select=*", headers=sb_headers())
+            if r_reg.status_code == 200:
+                reglas_db = r_reg.json()
+
+        exige_serial_norma = any(r.get("exige_serial") for r in reglas_db)
+        if exige_serial_norma and not any(k in borrador.upper() for k in ("SERIAL", "SERIE", "S/N", "IMEI", "VIN", "CHASIS")):
+            alertas_duras.append("ALERTA DE APREHENSIÓN (MERCANCÍA SINGULARIZADA): Este capítulo exige NÚMERO DE SERIAL / VIN / IMEI cuando el bien lo ostenta físicamente.")
+
+        client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+        prompt_auditoria_91 = f"""
+        Actúa como Inspector Jefe de Fiscalización Aduanera DIAN en Puerto (Colombia - Resolución Conjunta 057 de 2015 MinCIT/DIAN y Decreto Ley 920 de 2023).
+        Audita rigurosamente este borrador de CASILLA 91 (Descripción de las Mercancías en la Declaración de Importación Formulario 500):
+
+        - SUBPARTIDA A DECLARAR: {cod} — {fila_arancel.get('descripcion', 'Verificar texto arancelario')}
+        - CONDICIÓN: {req.estado_mercancia}
+        - CONTEXTO DE LA MERCANCÍA EN FACTURA: {req.contexto_mercancia}
+        - BORRADOR ACTUAL DE CASILLA 91: "{borrador}"
+        - HALLAZGOS AUTOMÁTICOS DETECTADOS: {json.dumps(alertas_duras, ensure_ascii=False)}
+        - REGLAS OFICIALES RESOLUCIÓN 057 DE 2015 EN SUPABASE PARA ESTE CÓDIGO: {json.dumps(reglas_db, ensure_ascii=False)}
+
+        INSTRUCCIONES ESTRICTAS:
+        1. Verifica atributo por atributo exigido por la Resolución 057 de 2015 para la subpartida {cod}.
+        2. Clasifica cada atributo obligatorio como "CUMPLIDO", "FALTANTE" o "INCOMPLETO / RIESGOSO".
+        3. Determina el 'estado_casilla_91':
+           - "APROBADA PARA MUISCA": solo si están todos los atributos obligatorios completos en español, sin "etc." ni datos pendientes.
+           - "REQUIERE COMPLETAR DATOS": si faltan atributos técnicos no críticos (ej. uso, dimensiones, acabado) o falta poner placeholders confirmados.
+           - "RIESGO DE APREHENSIÓN / SANCIÓN": si falta SERIAL/VIN en máquina/equipo singularizado, falta composición % en textiles/químicos, falta capellada/suela en calzado, o contiene términos genéricos prohibidos ("etc.", "repuestos varios").
+        4. Redacta en 'texto_blindado_muisca_mayusculas' la redacción oficial perfecta en ESPAÑOL y en MAYÚSCULAS lista para pegar en la Casilla 91 de MUISCA/SYGA.
+           IMPORTANTE: NUNCA inventes números de serie, marcas, voltajes o porcentajes falsos; si un dato obligatorio no está en el borrador/contexto, pon un marcador visible entre corchetes como `[COMPLETAR SERIAL O INDICAR SIN SERIAL]`, `[COMPLETAR MARCA O SIN MARCA]`, `[COMPLETAR VOLTAJE V]` para que el liquidador lo llene con el dato real antes de transmitir.
+
+        Devuelve EXCLUSIVAMENTE un objeto JSON válido:
+        {{
+          "subpartida_auditada": "{cod}",
+          "estado_casilla_91": "APROBADA PARA MUISCA | REQUIERE COMPLETAR DATOS | RIESGO DE APREHENSIÓN / SANCIÓN",
+          "puntaje_cumplimiento": 85,
+          "exige_serial_singularizado": {str(exige_serial_norma).lower()},
+          "checklist_atributos_res057": [
+            {{
+              "atributo": "Ej: Producto / Marca / Referencia / Serial / Voltaje / Uso",
+              "estado": "CUMPLIDO | FALTANTE | INCOMPLETO",
+              "detalle": "Qué tiene actualmente o qué exige la DIAN"
+            }}
+          ],
+          "alertas_sancion_o_aprehension": ["Lista concreta de riesgos detectados en inspección DIAN"],
+          "texto_blindado_muisca_mayusculas": "PRODUCTO: ...; MARCA: ...; REFERENCIA: ...; SERIAL: ...; USO: ...; CARACTERISTICAS TECNICAS: ..."
+        }}
+        """
+
+        txt_resp, motor_usado = await generar_con_respaldo(client, [], prompt_auditoria_91, {"texto_extraido": "", "imagenes": []}, temperature=0.0)
+        resultado = limpiar_json(txt_resp)
+        resultado["motor_ia_utilizado"] = motor_usado
+        return resultado
+
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"detail": f"Error auditando Casilla 91: {str(e)}"})
