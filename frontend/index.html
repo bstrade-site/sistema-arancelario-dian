@@ -300,7 +300,10 @@
       <div class="bg-blue-50 border border-blue-200 rounded-lg p-4">
         <div class="flex justify-between items-center mb-1">
           <h3 class="text-sm font-bold text-blue-950">Borrador de Descripción Mínima (Resolución 057 de 2015)</h3>
-          <button type="button" onclick="copiarDescripcionMinima()" class="text-xs bg-blue-700 text-white px-2.5 py-1 rounded no-print cursor-pointer">Copiar texto</button>
+          <div class="flex gap-2 no-print">
+         <button type="button" onclick="abrirModalCasilla91(-1)" class="text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-3 py-1 rounded shadow cursor-pointer">🛡️ Auditar Casilla 91 (Res. 057)</button>
+         <button type="button" onclick="copiarDescripcionMinima()" class="text-xs bg-blue-700 hover:bg-blue-800 text-white px-2.5 py-1 rounded cursor-pointer">Copiar texto</button>
+       </div>
         </div>
         <p id="resDescMinima" class="text-sm font-mono text-blue-900"></p>
       </div>
@@ -639,7 +642,12 @@
             </td>
             <td class="p-3 max-w-xs">
               <div class="font-semibold text-slate-900 mb-1">🏛️ ${it.requisitos_vuce_y_puerto || ""}</div>
-              <div class="text-[11px] text-blue-900 bg-blue-50 p-1.5 rounded border border-blue-100 font-mono"><strong>Desc. Mín:</strong> ${it.descripcion_minima_res057 || ""}</div>
+              <div class="text-[11px] text-blue-900 bg-blue-50 p-1.5 rounded border border-blue-100 font-mono">
+             <strong>Casilla 91:</strong> ${it.descripcion_minima_res057 || ""}
+             <button type="button" onclick="abrirModalCasilla91(${idx})" class="no-print mt-1.5 block w-full bg-blue-800 hover:bg-blue-900 text-white font-sans font-bold text-[10px] py-1 px-2 rounded cursor-pointer">
+               🛡️ Auditar Casilla 91 (Res. 057/2015)
+             </button>
+           </div>
             </td>
           </tr>`;
       }).join("");
@@ -956,7 +964,180 @@
       alert("Descripción mínima copiada al portapapeles.");
     }
 
+    // --- MEJORA 5: FUNCIONES DEL VALIDADOR DE CASILLA 91 (RES. 057 DE 2015) ---
+    let idxCasilla91Actual = -1; // -1 = Modo 1 Individual, >=0 = fila de Factura Modo 2
+
+    function abrirModalCasilla91(idx) {
+      idxCasilla91Actual = idx;
+      let cod = "";
+      let textoActual = "";
+      let prod = "";
+
+      if (idx === -1) {
+        if (!ultimoResultado) return;
+        cod = ultimoResultado.subpartida_10_digitos || "";
+        textoActual = document.getElementById("resDescMinima").textContent || "";
+        prod = ultimoResultado.perfil_merceologico?.nombre_tecnico || "Mercancía Modo Individual";
+      } else {
+        if (!ultimaFacturaResultado) return;
+        const it = ultimaFacturaResultado.items_clasificados[idx];
+        cod = it.subpartida_10_digitos || "";
+        textoActual = it.descripcion_minima_res057 || "";
+        prod = `Ítem #${it.item_nro}: ${it.producto_factura}`;
+      }
+
+      document.getElementById("c91Subtitulo").textContent = `${prod} · Subpartida DIAN: ${cod}`;
+      document.getElementById("c91SubpartidaInput").value = cod;
+      document.getElementById("c91BorradorInput").value = textoActual;
+      document.getElementById("c91ResultadoBox").classList.add("hidden");
+      document.getElementById("modalCasilla91").classList.remove("hidden");
+    }
+
+    function cerrarModalCasilla91() {
+      document.getElementById("modalCasilla91").classList.add("hidden");
+    }
+
+    async function ejecutarAuditoriaCasilla91() {
+      const cod = document.getElementById("c91SubpartidaInput").value.trim();
+      const borrador = document.getElementById("c91BorradorInput").value.trim();
+      if (!cod || !borrador) {
+        alert("Ingresa la subpartida y el borrador de texto a auditar.");
+        return;
+      }
+
+      const btn = document.getElementById("btnEjecutarC91");
+      btn.disabled = true;
+      btn.textContent = "⏳ Auditando contra Resolución 057 de 2015...";
+
+      let ctx = document.getElementById("descripcion").value || "";
+      if (idxCasilla91Actual >= 0 && ultimaFacturaResultado) {
+        const it = ultimaFacturaResultado.items_clasificados[idxCasilla91Actual];
+        ctx = `${it.producto_factura} | ${it.cantidad_y_valor} | ${ctx}`;
+      }
+
+      try {
+        const r = await fetch(`${API_URL}/validar-casilla91`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            subpartida_10_digitos: cod,
+            borrador_casilla_91: borrador,
+            contexto_mercancia: ctx,
+            estado_mercancia: document.getElementById("estado_mercancia").value
+          })
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Error al validar Casilla 91");
+
+        const box = document.getElementById("c91ResultadoBox");
+        box.classList.remove("hidden");
+
+        const badge = document.getElementById("c91EstadoBadge");
+        badge.textContent = `${d.estado_casilla_91} (${d.puntaje_cumplimiento || 0}% cumplimiento)`;
+        if ((d.estado_casilla_91 || "").includes("APROBADA")) {
+          badge.className = "px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-900";
+        } else if ((d.estado_casilla_91 || "").includes("APREHENSIÓN") || (d.estado_casilla_91 || "").includes("RIESGO")) {
+          badge.className = "px-3 py-1 rounded-full text-xs font-extrabold bg-red-100 text-red-900";
+        } else {
+          badge.className = "px-3 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-900";
+        }
+
+        const listaAtr = (d.checklist_atributos_res057 || []).map(a => {
+          let ico = "✅";
+          if ((a.estado || "").includes("FALTANTE")) ico = "❌";
+          else if ((a.estado || "").includes("INCOMPLETO")) ico = "⚠️";
+          return `<li class="py-1 border-b border-slate-100">${ico} <strong>${a.atributo}:</strong> <span class="font-semibold">${a.estado}</span> — ${a.detalle || ""}</li>`;
+        }).join("");
+        document.getElementById("c91Checklist").innerHTML = listaAtr;
+
+        const alertas = d.alertas_sancion_o_aprehension || [];
+        const bAl = document.getElementById("c91AlertasBox");
+        if (alertas.length) {
+          bAl.classList.remove("hidden");
+          document.getElementById("c91AlertasLista").innerHTML = alertas.map(x => `<li>${x}</li>`).join("");
+        } else bAl.classList.add("hidden");
+
+        document.getElementById("c91TextoBlindado").value = d.texto_blindado_muisca_mayusculas || "";
+      } catch (e) {
+        alert("Error auditando Casilla 91: " + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🛡️ Auditar Atributos Obligatorios (Res. 057/2015)";
+      }
+    }
+
+    function aplicarTextoBlindadoCasilla91() {
+      const nuevoTxt = document.getElementById("c91TextoBlindado").value.trim();
+      if (!nuevoTxt) return;
+      if (idxCasilla91Actual === -1 && ultimoResultado) {
+        ultimoResultado.plantilla_descripcion_minima = nuevoTxt;
+        document.getElementById("resDescMinima").textContent = nuevoTxt;
+      } else if (idxCasilla91Actual >= 0 && ultimaFacturaResultado) {
+        ultimaFacturaResultado.items_clasificados[idxCasilla91Actual].descripcion_minima_res057 = nuevoTxt;
+        mostrarResultadoFactura(ultimaFacturaResultado);
+      }
+      navigator.clipboard.writeText(nuevoTxt);
+      alert("✅ Texto blindado aplicado al ítem y copiado al portapapeles listo para MUISCA / SYGA.");
+      cerrarModalCasilla91();
+    }
+
     verificarServidor();
   </script>
+
+  <!-- MODAL MEJORA 5: VALIDADOR ESTRICTO DE CASILLA 91 (RESOLUCIÓN 057 DE 2015) -->
+  <div id="modalCasilla91" class="hidden fixed inset-0 bg-slate-900/75 z-50 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto border-2 border-blue-900 p-6 space-y-4">
+      <div class="flex justify-between items-start border-b pb-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-blue-800">Blindaje Anti-Aprehensión · Casilla 91 Declaración de Importación (Form. 500)</span>
+          <h3 class="text-lg font-extrabold text-slate-900">🛡️ Validador de Descripciones Mínimas (Resolución 057 de 2015)</h3>
+          <p id="c91Subtitulo" class="text-xs text-slate-600 mt-0.5"></p>
+        </div>
+        <button type="button" onclick="cerrarModalCasilla91()" class="text-slate-400 hover:text-slate-800 font-bold text-lg cursor-pointer">✕</button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Subpartida DIAN (10 dígitos)</label>
+          <input type="text" id="c91SubpartidaInput" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono" />
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-bold text-slate-700 mb-1">Borrador actual de Casilla 91 (puedes editarlo y re-validar)</label>
+          <textarea id="c91BorradorInput" rows="3" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono"></textarea>
+        </div>
+      </div>
+
+      <button type="button" id="btnEjecutarC91" onclick="ejecutarAuditoriaCasilla91()"
+        class="w-full bg-blue-800 hover:bg-blue-900 text-white text-xs font-bold py-2.5 px-4 rounded-lg shadow cursor-pointer">
+        🛡️ Auditar Atributos Obligatorios (Res. 057/2015)
+      </button>
+
+      <div id="c91ResultadoBox" class="hidden space-y-3 pt-2 border-t">
+        <div class="flex justify-between items-center">
+          <span class="text-xs font-bold uppercase text-slate-500">Dictamen de Cumplimiento Casilla 91:</span>
+          <span id="c91EstadoBadge"></span>
+        </div>
+
+        <div id="c91AlertasBox" class="hidden bg-red-50 border-l-4 border-red-600 p-3 rounded-r-lg text-xs text-red-900">
+          <strong>🚨 Riesgos de Aprehensión / Sanción Detectados:</strong>
+          <ul id="c91AlertasLista" class="list-disc list-inside mt-1 space-y-0.5"></ul>
+        </div>
+
+        <div class="bg-slate-50 border rounded-lg p-3">
+          <strong class="text-xs text-slate-800 block mb-1">📋 Checklist Atributo por Atributo (Res. 057 de 2015):</strong>
+          <ul id="c91Checklist" class="text-xs text-slate-700 space-y-0.5"></ul>
+        </div>
+
+        <div class="bg-emerald-50 border border-emerald-300 rounded-xl p-3 space-y-2">
+          <label class="block text-xs font-bold text-emerald-950">✅ Texto Oficial Estructurado en MAYÚSCULAS para MUISCA / SYGA (completa cualquier campo entre [CORCHETES] antes de aplicar):</label>
+          <textarea id="c91TextoBlindado" rows="4" class="w-full border border-emerald-400 rounded-lg p-2.5 text-xs font-mono bg-white text-slate-900"></textarea>
+          <button type="button" onclick="aplicarTextoBlindadoCasilla91()"
+            class="w-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold py-2 px-4 rounded-lg shadow cursor-pointer">
+            💾 Aplicar a la Sábana y Copiar para Declaración MUISCA
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
 </body>
 </html>
