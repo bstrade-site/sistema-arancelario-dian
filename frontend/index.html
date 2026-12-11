@@ -37,6 +37,12 @@
         <p class="text-xs text-slate-300">Multi-IA (Gemini + Groq) · Subsanación Documental y Juicio Comparativo · 7.994 Subpartidas · Circular 004/2024</p>
       </div>
       <div class="flex items-center gap-2">
+        <button type="button" onclick="abrirModalResoluciones()" class="text-xs bg-indigo-700 hover:bg-indigo-600 text-white font-semibold px-3 py-1.5 rounded-lg border border-indigo-400 cursor-pointer">
+       📜 Resoluciones DIAN
+     </button>
+     <button type="button" onclick="abrirPanelCobertura()" class="text-xs bg-slate-700 hover:bg-slate-600 text-white font-semibold px-3 py-1.5 rounded-lg border border-slate-500 cursor-pointer">
+       📊 Ver Capítulos en Supabase
+     </button>
         <button type="button" onclick="abrirPanelCobertura()" class="text-xs bg-slate-700 hover:bg-slate-600 text-white font-semibold px-3 py-1.5 rounded-lg border border-slate-500 cursor-pointer">
           📊 Ver Capítulos en Supabase
         </button>
@@ -1139,5 +1145,109 @@
       </div>
     </div>
   </div>
+  <!-- MODAL MEJORA 6: REPOSITORIO Y CARGADOR DE RESOLUCIONES OFICIALES DIAN -->
+  <div id="modalResoluciones" class="hidden fixed inset-0 bg-slate-900/75 z-50 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto border-2 border-indigo-900 p-6 space-y-5">
+      <div class="flex justify-between items-start border-b pb-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-700">Precedentes Jurídicos Vinculantes · Subdirección Técnica Aduanera</span>
+          <h3 class="text-lg font-extrabold text-slate-900">📜 Repositorio de Resoluciones de Clasificación Arancelaria DIAN</h3>
+          <p class="text-xs text-slate-600">Sube cualquier Resolución oficial de la DIAN en PDF y el motor la indexará automáticamente por Capítulo y Subpartida.</p>
+        </div>
+        <button type="button" onclick="document.getElementById('modalResoluciones').classList.add('hidden')" class="text-slate-400 hover:text-slate-800 font-bold text-lg cursor-pointer">✕</button>
+      </div>
+
+      <!-- Subida automática por PDF -->
+      <div class="bg-indigo-50 border-2 border-dashed border-indigo-300 rounded-xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div>
+          <strong class="text-xs text-indigo-950 block">📥 Importar PDF(s) de Resoluciones Oficiales DIAN con IA</strong>
+          <span class="text-[11px] text-indigo-800">Extrae número, fecha, mercancía, subpartida de 10 dígitos y criterio RGI automáticamente.</span>
+        </div>
+        <label class="cursor-pointer bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow shrink-0">
+          + Subir PDF de Resolución DIAN
+          <input type="file" id="inputPdfResolucion" multiple accept=".pdf" class="hidden" onchange="subirPdfResolucionDIAN(event)" />
+        </label>
+      </div>
+      <div id="estadoCargaResolucion" class="hidden p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 font-semibold">
+        ⏳ Leyendo Resolución DIAN, extrayendo criterio RGI y guardando en Supabase...
+      </div>
+
+      <!-- Listado de resoluciones activas en Supabase -->
+      <div>
+        <div class="flex justify-between items-center mb-2">
+          <h4 class="text-xs font-bold uppercase text-slate-600">Precedentes Vinculantes Activos en tu Supabase</h4>
+          <button type="button" onclick="cargarListaResoluciones()" class="text-xs text-indigo-700 font-semibold hover:underline cursor-pointer">Actualizar</button>
+        </div>
+        <div id="contenedorTablaResoluciones" class="border rounded-xl overflow-x-auto text-xs max-h-80 overflow-y-auto">
+          Cargando precedentes...
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function abrirModalResoluciones() {
+      document.getElementById("modalResoluciones").classList.remove("hidden");
+      cargarListaResoluciones();
+    }
+
+    async function cargarListaResoluciones() {
+      const cont = document.getElementById("contenedorTablaResoluciones");
+      try {
+        const r = await fetch(`${API_URL}/resoluciones`);
+        const filas = await r.json();
+        if (!filas.length) {
+          cont.innerHTML = "<p class='p-4 text-slate-400'>No hay resoluciones cargadas aún.</p>";
+          return;
+        }
+        cont.innerHTML = `
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-100 border-b text-[11px] uppercase text-slate-600">
+                <th class="p-2.5">Resolución / Criterio</th>
+                <th class="p-2.5">Cap.</th>
+                <th class="p-2.5">Subpartida DIAN</th>
+                <th class="p-2.5">Mercancía y Doctrina RGI Vinculante</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y">
+              ${filas.map(f => `
+                <tr class="hover:bg-slate-50 align-top">
+                  <td class="p-2.5 font-bold text-slate-900 whitespace-nowrap">${f.numero_resolucion || "-"}<span class="block text-[10px] font-normal text-slate-500">${f.fecha_resolucion || ""}</span></td>
+                  <td class="p-2.5 font-mono font-bold text-slate-600">${f.capitulo || ""}</td>
+                  <td class="p-2.5 font-mono font-extrabold text-indigo-800 whitespace-nowrap">${f.subpartida_otorgada || ""}</td>
+                  <td class="p-2.5 text-slate-700"><strong>${f.producto_resuelto || ""}:</strong> ${f.criterio_rgi_vinculante || ""}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>`;
+      } catch (e) {
+        cont.innerHTML = "<p class='p-4 text-red-600'>Error consultando resoluciones.</p>";
+      }
+    }
+
+    async function subirPdfResolucionDIAN(ev) {
+      const files = ev.target.files;
+      if (!files || !files.length) return;
+      const loader = document.getElementById("estadoCargaResolucion");
+      loader.classList.remove("hidden");
+
+      const fd = new FormData();
+      for (const f of files) fd.append("archivos", f);
+      ev.target.value = "";
+
+      try {
+        const r = await fetch(`${API_URL}/cargar-resolucion-pdf`, { method: "POST", body: fd });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "No se pudo procesar el PDF");
+        alert(`✅ ${d.mensaje}`);
+        cargarListaResoluciones();
+      } catch (e) {
+        alert("Error al importar PDF de Resolución DIAN: " + e.message);
+      } finally {
+        loader.classList.add("hidden");
+      }
+    }
+  </script>
 </body>
 </html>
