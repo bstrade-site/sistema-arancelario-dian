@@ -232,7 +232,7 @@ def limpiar_temporales(rutas_temp, archivos_remotos):
 def estado_servidor():
     return {
         "estado": "activo",
-        "version": "3.4-validador-casilla91-res057",
+        "version": "3.5-completo-6-mejoras-cextac",
         "modelo_primario": GEMINI_MODEL,
         "respaldo_groq_activo": bool(GROQ_API_KEY),
         "variables_ok": bool(SUPABASE_URL and SUPABASE_KEY and (GEMINI_API_KEY or GROQ_API_KEY))
@@ -358,9 +358,13 @@ async def clasificar_mercancia(
                 if r_req.status_code == 200:
                     requisitos_db = r_req.json()
 
-            r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?select=*&limit=25", headers=sb_headers())
-            if r_res.status_code == 200:
-                resoluciones_db = r_res.json()
+            if capitulos:
+             caps_res = ",".join([f'"{str(c).zfill(2)}"' for c in capitulos])
+             r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_res})&select=*&limit=40", headers=sb_headers())
+         else:
+             r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?select=*&limit=25", headers=sb_headers())
+         if r_res.status_code == 200:
+             resoluciones_db = r_res.json()
 
             r_hist = await http.get(f"{SUPABASE_URL}/rest/v1/historial_agencia?select=cliente_nit,nombre_mercancia,subpartida_10_digitos&order=fecha_registro.desc&limit=30", headers=sb_headers())
             if r_hist.status_code == 200:
@@ -974,3 +978,122 @@ async def validar_descripcion_minima_casilla91(req: SolicitudValidarCasilla91):
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"detail": f"Error auditando Casilla 91: {str(e)}"})
+
+# =====================================================================
+# MEJORA 6: GESTOR Y EXTRACTOR AUTOMÁTICO DE RESOLUCIONES OFICIALES DIAN
+# =====================================================================
+@app.get("/resoluciones")
+async def listar_resoluciones_dian(capitulo: str = ""):
+    filtro = f"&capitulo=eq.{capitulo.strip().zfill(2)}" if capitulo.strip() else ""
+    async with httpx.AsyncClient(timeout=15.0) as http:
+        r = await http.get(
+            f"{SUPABASE_URL}/rest/v1/resoluciones_dian?select=*{filtro}&order=id.desc&limit=100",
+            headers=sb_headers()
+        )
+        return r.json() if r.status_code == 200 else []
+
+class NuevaResolucionManual(BaseModel):
+    numero_resolucion: str
+    fecha_resolucion: str = ""
+    subpartida_otorgada: str
+    producto_resuelto: str
+    criterio_rgi_vinculante: str
+    palabras_clave: str = ""
+
+@app.post("/resoluciones-manual")
+async def guardar_resolucion_manual(req: NuevaResolucionManual):
+    cod = normalizar_subpartida_10(req.subpartida_otorgada)
+    digs = re.sub(r"\D", "", cod)
+    cap = digs[:2] if len(digs) >= 2 else "00"
+    part = f"{digs[:2]}.{digs[2:4]}" if len(digs) >= 4 else ""
+    fila = {
+        "numero_resolucion": req.numero_resolucion.strip(),
+        "fecha_resolucion": req.fecha_resolucion.strip(),
+        "capitulo": cap,
+        "partida": part,
+        "subpartida_otorgada": cod,
+        "producto_resuelto": req.producto_resuelto.strip(),
+        "criterio_rgi_vinculante": req.criterio_rgi_vinculante.strip(),
+        "palabras_clave": req.palabras_clave.strip()
+    }
+    async with httpx.AsyncClient(timeout=15.0) as http:
+        r = await http.post(f"{SUPABASE_URL}/rest/v1/resoluciones_dian", headers=sb_headers(), json=fila)
+        if r.status_code not in (200, 201):
+            return JSONResponse(status_code=400, content={"detail": f"Error Supabase: {r.text}"})
+        return {"mensaje": "Resolución DIAN guardada como precedente vinculante", "dato": r.json()}
+
+@app.post("/cargar-resolucion-pdf")
+async def extraer_y_guardar_resoluciones_pdf(archivos: List[UploadFile] = File(...)):
+    """
+    Recibe 1 o varios PDFs de Resoluciones de Clasificación Arancelaria de la DIAN,
+    extrae automáticamente Número, Fecha, Producto, Subpartida de 10 dígitos y Sustento RGI,
+    y los inserta en Supabase como precedentes vinculantes para futuras clasificaciones.
+    """
+    archivos_remotos, rutas_temp = [], []
+    try:
+        client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+        partes_gemini, nombres_archivos, archivos_remotos, rutas_temp, respaldo_ctx = await cargar_archivos_multimotor(client, archivos)
+
+        prompt_res = """
+        Lee íntegramente estos documentos oficiales de Resoluciones de Clasificación Arancelaria expedidas por la DIAN (Colombia).
+        Por cada Resolución encontrada en los archivos adjuntos, extrae con exactitud:
+        - numero_resolucion (ej. "Resolución 001245 de 2024")
+        - fecha_resolucion (ej. "15 de marzo de 2024")
+        - subpartida_otorgada (código exacto de 10 dígitos XXXX.XX.XX.XX resuelto en el artículo "RESUELVE: Clasificar la mercancía...")
+        - producto_resuelto (descripción técnica resumida de la mercancía clasificada)
+        - criterio_rgi_vinculante (síntesis rigurosa de las Reglas Generales Interpretativas, Notas Legales y razones técnicas por las que la DIAN asignó esa subpartida y descartó otras)
+        - palabras_clave (5 a 8 términos clave separados por coma)
+
+        Devuelve EXCLUSIVAMENTE un objeto JSON válido:
+        {
+          "resoluciones_extraidas": [
+            {
+              "numero_resolucion": "...",
+              "fecha_resolucion": "...",
+              "subpartida_otorgada": "XXXX.XX.XX.XX",
+              "producto_resuelto": "...",
+              "criterio_rgi_vinculante": "...",
+              "palabras_clave": "..."
+            }
+          ]
+        }
+        """
+
+        txt_res, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_res, respaldo_ctx, temperature=0.0)
+        extraidas = limpiar_json(txt_res).get("resoluciones_extraidas", [])
+
+        filas_insertar = []
+        for item in extraidas:
+            if not isinstance(item, dict):
+                continue
+            cod = normalizar_subpartida_10(item.get("subpartida_otorgada", ""))
+            digs = re.sub(r"\D", "", cod)
+            filas_insertar.append({
+                "numero_resolucion": item.get("numero_resolucion", "Resolución DIAN"),
+                "fecha_resolucion": item.get("fecha_resolucion", ""),
+                "capitulo": digs[:2] if len(digs) >= 2 else "00",
+                "partida": f"{digs[:2]}.{digs[2:4]}" if len(digs) >= 4 else "",
+                "subpartida_otorgada": cod,
+                "producto_resuelto": item.get("producto_resuelto", ""),
+                "criterio_rgi_vinculante": item.get("criterio_rgi_vinculante", ""),
+                "palabras_clave": item.get("palabras_clave", "")
+            })
+
+        if not filas_insertar:
+            return JSONResponse(status_code=400, content={"detail": "No se detectaron resoluciones válidas en el PDF."})
+
+        async with httpx.AsyncClient(timeout=20.0) as http:
+            r = await http.post(f"{SUPABASE_URL}/rest/v1/resoluciones_dian", headers=sb_headers(), json=filas_insertar)
+            if r.status_code not in (200, 201):
+                return JSONResponse(status_code=400, content={"detail": f"Error guardando en Supabase: {r.text}"})
+
+        return {
+            "mensaje": f"Se extrajeron y guardaron {len(filas_insertar)} Resoluciones Oficiales DIAN en Supabase.",
+            "motor_ia": motor_usado,
+            "resoluciones": filas_insertar
+        }
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"detail": f"Error procesando PDF de resolución: {str(e)}"})
+    finally:
+        limpiar_temporales(rutas_temp, archivos_remotos)
