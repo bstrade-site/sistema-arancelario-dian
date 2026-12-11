@@ -16,7 +16,7 @@ from typing import List
 from google import genai
 from google.genai import types
 
-app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.3")
+app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.5")
 
 app.add_middleware(
     CORSMiddleware,
@@ -32,6 +32,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 
+
 def sb_headers():
     headers = {
         "apikey": SUPABASE_KEY,
@@ -42,11 +43,13 @@ def sb_headers():
         headers["Authorization"] = f"Bearer {SUPABASE_KEY}"
     return headers
 
+
 def normalizar_subpartida_10(codigo: str) -> str:
     digs = re.sub(r"\D", "", str(codigo or ""))
     if len(digs) == 10:
         return f"{digs[:4]}.{digs[4:6]}.{digs[6:8]}.{digs[8:10]}"
     return str(codigo or "").strip()
+
 
 def limpiar_json(texto: str) -> dict:
     limpio = texto.strip()
@@ -64,6 +67,7 @@ def limpiar_json(texto: str) -> dict:
             return datos[0]
         return {}
     return datos if isinstance(datos, dict) else {}
+
 
 async def cargar_archivos_multimotor(client, archivos: List[UploadFile]):
     partes_gemini = []
@@ -123,6 +127,7 @@ async def cargar_archivos_multimotor(client, archivos: List[UploadFile]):
     }
     return partes_gemini, nombres_archivos, archivos_remotos, rutas_temp, respaldo_ctx
 
+
 async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
     if not GROQ_API_KEY:
         raise RuntimeError("Google Gemini no disponible temporalmente y falta configurar GROQ_API_KEY en Render.")
@@ -177,6 +182,7 @@ async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
 
     raise RuntimeError(f"Fallo en respaldo Groq: {ultimo_err}")
 
+
 async def generar_con_respaldo(client, partes_gemini, prompt_texto: str, respaldo_ctx: dict, temperature=0.0):
     ultimo_error = None
     if client and GEMINI_API_KEY:
@@ -214,6 +220,7 @@ async def generar_con_respaldo(client, partes_gemini, prompt_texto: str, respald
 
     raise ultimo_error or RuntimeError("Ningún proveedor de IA respondió.")
 
+
 def limpiar_temporales(rutas_temp, archivos_remotos):
     for ruta in rutas_temp:
         try:
@@ -228,6 +235,7 @@ def limpiar_temporales(rutas_temp, archivos_remotos):
         except Exception:
             pass
 
+
 @app.get("/")
 def estado_servidor():
     return {
@@ -237,6 +245,7 @@ def estado_servidor():
         "respaldo_groq_activo": bool(GROQ_API_KEY),
         "variables_ok": bool(SUPABASE_URL and SUPABASE_KEY and (GEMINI_API_KEY or GROQ_API_KEY))
     }
+
 
 @app.get("/health")
 async def keep_alive_render_y_supabase():
@@ -251,6 +260,7 @@ async def keep_alive_render_y_supabase():
     except Exception:
         db_viva = False
     return {"ok": True, "render": "awake", "supabase_db": "awake" if db_viva else "unreachable"}
+
 
 @app.get("/cobertura")
 async def auditar_cobertura_supabase():
@@ -280,6 +290,7 @@ async def auditar_cobertura_supabase():
         "capitulos_faltantes": faltantes,
         "detalle_completo": conteo_por_capitulo
     }
+
 
 # =====================================================================
 # MODO 1: CLASIFICACIÓN PROFUNDA DE UN PRODUCTO / EXPEDIENTE TÉCNICO
@@ -339,7 +350,10 @@ async def clasificar_mercancia(
                 partidas_raw = perfil.get("partidas_4_digitos_candidatas", [])
                 if subpartida_cliente and len(re.sub(r"\D", "", subpartida_cliente)) >= 4:
                     partidas_raw.append(re.sub(r"\D", "", subpartida_cliente)[:4])
-                partidas_fmt = list(set([f'"{re.sub(r"[^0-9]", "", str(p))[:2]}.{re.sub(r"[^0-9]", "", str(p))[2:4]}"' for p in partidas_raw if len(re.sub(r"[^0-9]", "", str(p))) >= 4]))
+                partidas_fmt = list(set([
+                    f'"{re.sub(r"[^0-9]", "", str(p))[:2]}.{re.sub(r"[^0-9]", "", str(p))[2:4]}"'
+                    for p in partidas_raw if len(re.sub(r"[^0-9]", "", str(p))) >= 4
+                ]))
 
                 if partidas_fmt:
                     parts_str = ",".join(partidas_fmt)
@@ -358,15 +372,18 @@ async def clasificar_mercancia(
                 if r_req.status_code == 200:
                     requisitos_db = r_req.json()
 
-            if capitulos:
-             caps_res = ",".join([f'"{str(c).zfill(2)}"' for c in capitulos])
-             r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_res})&select=*&limit=40", headers=sb_headers())
-         else:
-             r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?select=*&limit=25", headers=sb_headers())
-         if r_res.status_code == 200:
-             resoluciones_db = r_res.json()
+                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_str})&select=*&limit=40", headers=sb_headers())
+                if r_res.status_code == 200:
+                    resoluciones_db = r_res.json()
+            else:
+                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?select=*&limit=25", headers=sb_headers())
+                if r_res.status_code == 200:
+                    resoluciones_db = r_res.json()
 
-            r_hist = await http.get(f"{SUPABASE_URL}/rest/v1/historial_agencia?select=cliente_nit,nombre_mercancia,subpartida_10_digitos&order=fecha_registro.desc&limit=30", headers=sb_headers())
+            r_hist = await http.get(
+                f"{SUPABASE_URL}/rest/v1/historial_agencia?select=cliente_nit,nombre_mercancia,subpartida_10_digitos&order=fecha_registro.desc&limit=30",
+                headers=sb_headers()
+            )
             if r_hist.status_code == 200:
                 historial_db = r_hist.json()
 
@@ -378,7 +395,7 @@ async def clasificar_mercancia(
         SUBPARTIDAS LOCALES SUPABASE (USA OBLIGATORIAMENTE SU GRAVAMEN E IVA OFICIAL SI APARECE AQUÍ): {json.dumps(subpartidas_db, ensure_ascii=False)}
         REQUISITOS VUCE SUPABASE: {json.dumps(requisitos_db, ensure_ascii=False)}
         NOTAS LEGALES: {json.dumps(notas_db, ensure_ascii=False)}
-        RESOLUCIONES/HISTORIAL: {json.dumps(resoluciones_db, ensure_ascii=False)} / {json.dumps(historial_db, ensure_ascii=False)}
+        RESOLUCIONES VINCULANTES DIAN / HISTORIAL AGENCIA: {json.dumps(resoluciones_db, ensure_ascii=False)} / {json.dumps(historial_db, ensure_ascii=False)}
 
         Si la certeza NO es VERDE (es AMARILLO o ROJO), debes indicar explícitamente en 'documentos_sugeridos_para_certeza' qué documento técnico exacto o fotografía pedirle al proveedor/importador (aunque no haya inspección previa) para llevar la clasificación al 100% de certeza.
 
@@ -453,6 +470,7 @@ async def clasificar_mercancia(
     finally:
         limpiar_temporales(rutas_temp, archivos_remotos)
 
+
 # =====================================================================
 # MODO 2: CLASIFICACIÓN MASIVA DE FACTURA Y PACKING LIST MULTI-ÍTEM
 # =====================================================================
@@ -526,7 +544,7 @@ async def clasificar_factura_multi_item(
                 capitulos_set.add(f'"{digs[:2]}"')
                 prefijos_4.append(digs[:4])
 
-        subpartidas_db, notas_db, requisitos_db = [], [], []
+        subpartidas_db, notas_db, requisitos_db, resoluciones_db = [], [], [], []
         async with httpx.AsyncClient(timeout=25.0) as http:
             if partidas_fmt:
                 parts_str = ",".join(list(set(partidas_fmt)))
@@ -543,6 +561,10 @@ async def clasificar_factura_multi_item(
                 if r_not.status_code == 200:
                     notas_db = r_not.json()
 
+                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_str})&select=*&limit=40", headers=sb_headers())
+                if r_res.status_code == 200:
+                    resoluciones_db = r_res.json()
+
             if prefijos_4:
                 or_req = ",".join([f"subpartida_prefijo.like.{p[:2]}*{p[2:4]}*" for p in set(prefijos_4)])
                 r_req = await http.get(f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_req})&select=*&limit=1000", headers=sb_headers())
@@ -555,6 +577,7 @@ async def clasificar_factura_multi_item(
         AUDITORÍA FASE 1 DE LA FACTURA: {json.dumps(fase1, ensure_ascii=False)}
         CONTEXTO DEL USUARIO: Destino: {descripcion} | {contexto_clasificador} | Origen: {pais_origen} | Estado: {estado_mercancia}
         NOTAS LEGALES EN SUPABASE: {json.dumps(notas_db, ensure_ascii=False)}
+        RESOLUCIONES Y DOCTRINA VINCULANTE DIAN EN SUPABASE: {json.dumps(resoluciones_db, ensure_ascii=False)}
         CATÁLOGO OFICIAL DE SUBPARTIDAS VIGENTES EN SUPABASE: {json.dumps(subpartidas_db, ensure_ascii=False)}
         REQUISITOS DE IMPORTACIÓN / VUCE EN SUPABASE: {json.dumps(requisitos_db, ensure_ascii=False)}
 
@@ -563,7 +586,7 @@ async def clasificar_factura_multi_item(
         2. Si un ítem agrupa mercancías de distintas partidas (ej. "Electrical components" con faro, switch, convertidor, cable, instrumento), pon 'requiere_desglose_factura': true, 'semaforo_certeza': 'ROJO', y lista en 'subpartidas_desglose_obligatorio' los códigos de 10 dígitos de cada subcomponente.
         3. Si es envase/embalaje normal de transporte facturado aparte (ej. "wooden box"), pon 'tratamiento_rgi5b_embalaje': true, aplica RGI 5b (prorrateo en valor en aduana) y exige sello NIMF-15 (ICA).
         4. Para CADA ítem que quede en AMARILLO o ROJO (incluso si NO hay inspección previa ni fotografías), llena obligatoriamente:
-           - 'documentos_sugeridos_subsanacion': lista exacta de documentos que el clasificador puede pedirle al proveedor/importador para aclarar la subpartida sin abrir la carga (ej. "Factura comercial desglosada con valor unitario de cada componente eléctrico", "Plano explosivo / dibujo técnico del eje trasero indicando si incorpora diferencial", "Ficha técnica / catálogo del fabricante indicando si el neumático arriba montado en el rin o suelto").
+           - 'documentos_sugeridos_subsanacion': lista exacta de documentos que el clasificador puede pedirle al proveedor/importador para aclarar la subpartida sin abrir la carga.
            - 'preguntas_tecnicas_subsanacion': 1 o 2 preguntas concretas que el analista puede responder por escrito para definir el código definitivo.
 
         Devuelve EXCLUSIVAMENTE un objeto JSON válido (NO una lista):
@@ -645,13 +668,6 @@ async def subsanar_item_individual(
     subpartida_sugerida: str = Form(""),
     archivos: List[UploadFile] = File(default=[])
 ):
-    """
-    Recalcula un único ítem en ROJO/AMARILLO (o audita un código sugerido) usando:
-    1) Nuevos documentos soporte o fotos de ese ítem específico,
-    2) Respuestas técnicas escritas por el clasificador/cliente, y/o
-    3) Subpartida sugerida (10 dígitos) para juicio comparativo directo RGI contra la actual.
-    Si el usuario aporta el desglose de un kit heterogéneo, puede devolver múltiples filas desglosadas.
-    """
     archivos_remotos, rutas_temp = [], []
     try:
         item_actual = json.loads(item_actual_json)
@@ -661,7 +677,6 @@ async def subsanar_item_individual(
         cod_actual = normalizar_subpartida_10(item_actual.get("subpartida_10_digitos", ""))
         cod_sugerido = normalizar_subpartida_10(subpartida_sugerida) if subpartida_sugerida.strip() else ""
 
-        # Recolectar capítulos y partidas candidatas (actual + sugerida + desgloses previos)
         codigos_interes = [cod_actual]
         if cod_sugerido:
             codigos_interes.append(cod_sugerido)
@@ -669,7 +684,6 @@ async def subsanar_item_individual(
             for m_c in re.findall(r"\d{4}[\.\s]?\d{2}[\.\s]?\d{2}[\.\s]?\d{2}", str(s_desg)):
                 codigos_interes.append(normalizar_subpartida_10(m_c))
 
-        # Paso rápido de IA si subieron documento nuevo o texto que apunte a otro capítulo diferente
         prompt_radar = f"""
         Ítem de factura a subsanar: {json.dumps(item_actual, ensure_ascii=False)}
         Contexto general de factura: {contexto_operacion} | Origen: {pais_origen}
@@ -677,7 +691,7 @@ async def subsanar_item_individual(
         Subpartida sugerida por el clasificador para comparar: {cod_sugerido or "Ninguna"}
         Archivos soporte nuevos adjuntos: {", ".join(nombres_archivos) if nombres_archivos else "Ninguno"}
 
-        Indica hasta 6 partidas arancelarias de 4 dígitos (formato '87.14', '85.12', etc.) que deban consultarse en Supabase para resolver definitivamente este ítem (y/o su desglose y la comparación con la subpartida sugerida).
+        Indica hasta 6 partidas arancelarias de 4 dígitos (formato '87.14', '85.12', etc.) que deban consultarse en Supabase.
         Devuelve EXCLUSIVAMENTE un objeto JSON: {{"partidas_4_digitos": ["87.14", "87.08"]}}
         """
         txt_rad, _ = await generar_con_respaldo(client, partes_gemini, prompt_radar, respaldo_ctx, temperature=0.0)
@@ -694,7 +708,7 @@ async def subsanar_item_individual(
                 capitulos_set.add(f'"{digs[:2]}"')
                 prefijos_4.add(digs[:4])
 
-        subpartidas_db, notas_db, requisitos_db = [], [], []
+        subpartidas_db, notas_db, requisitos_db, resoluciones_db = [], [], [], []
         fila_sugerida_exacta = None
         async with httpx.AsyncClient(timeout=20.0) as http:
             if partidas_fmt:
@@ -714,12 +728,20 @@ async def subsanar_item_individual(
                     fila_sugerida_exacta = r_sug.json()[0]
 
             if capitulos_set:
+                caps_q = ",".join(capitulos_set)
                 r_not = await http.get(
-                    f"{SUPABASE_URL}/rest/v1/notas_legales?codigo_referencia=in.({','.join(capitulos_set)})&select=*",
+                    f"{SUPABASE_URL}/rest/v1/notas_legales?codigo_referencia=in.({caps_q})&select=*",
                     headers=sb_headers()
                 )
                 if r_not.status_code == 200:
                     notas_db = r_not.json()
+
+                r_res = await http.get(
+                    f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_q})&select=*&limit=30",
+                    headers=sb_headers()
+                )
+                if r_res.status_code == 200:
+                    resoluciones_db = r_res.json()
 
             if prefijos_4:
                 or_req = ",".join([f"subpartida_prefijo.like.{p[:2]}*{p[2:4]}*" for p in prefijos_4])
@@ -734,32 +756,21 @@ async def subsanar_item_individual(
         Actúa como Comité Técnico de Clasificación Arancelaria de la DIAN (Colombia).
         Estás resolviendo la SUBSANACIÓN TÉCNICA Y/O JUICIO COMPARATIVO DE SUBPARTIDA de un ítem específico de una Factura Comercial.
 
-        1. ESTADO ANTERIOR DEL ÍTEM:
-        {json.dumps(item_actual, ensure_ascii=False)}
-
-        2. NUEVA EVIDENCIA APORTADA POR EL CLASIFICADOR:
+        1. ESTADO ANTERIOR DEL ÍTEM: {json.dumps(item_actual, ensure_ascii=False)}
+        2. NUEVA EVIDENCIA APORTADA:
         - Contexto de la operación: {contexto_operacion} | País de origen: {pais_origen}
         - Aclaración técnica escrita: "{aclaracion_clasificador or 'No suministrada'}"
-        - Nuevos documentos/fotos subidos para este ítem: {", ".join(nombres_archivos) if nombres_archivos else "Ninguno"}
+        - Nuevos documentos/fotos subidos: {", ".join(nombres_archivos) if nombres_archivos else "Ninguno"}
         - SUBPARTIDA SUGERIDA POR EL USUARIO PARA COMPARAR: "{cod_sugerido or 'No se sugirió código alternativo'}"
-        - Datos oficiales en Supabase de la subpartida sugerida: {json.dumps(fila_sugerida_exacta, ensure_ascii=False) if fila_sugerida_exacta else "No ingresada o no existe con esos 10 dígitos en el Arancel DIAN vigente"}
+        - Datos oficiales en Supabase de la subpartida sugerida: {json.dumps(fila_sugerida_exacta, ensure_ascii=False) if fila_sugerida_exacta else "No ingresada o no existe en Arancel vigente"}
 
-        3. BASE OFICIAL SUPABASE (SUBPARTIDAS VIGENTES, NOTAS LEGALES Y VUCE):
+        3. BASE OFICIAL SUPABASE:
         - Notas Legales: {json.dumps(notas_db, ensure_ascii=False)}
+        - Resoluciones Vinculantes DIAN: {json.dumps(resoluciones_db, ensure_ascii=False)}
         - Catálogo Subpartidas Vigentes: {json.dumps(subpartidas_db, ensure_ascii=False)}
         - Requisitos VUCE: {json.dumps(requisitos_db, ensure_ascii=False)}
 
-        REGLAS ESTRICTAS DE DECISIÓN:
-        A) SI EL USUARIO INGRESÓ UNA 'SUBPARTIDA SUGERIDA' ({cod_sugerido or 'N/A'}):
-           Realiza un JUICIO COMPARATIVO RIGUROSO (RGI 1, Notas de Sección/Capítulo y RGI 6) entre la subpartida anterior ({cod_actual}), la sugerida ({cod_sugerido}) y cualquier tercera opción del catálogo Supabase:
-           - No le des la razón al usuario por complacencia: si su código sugerido viola una Nota Legal (ej. meter ballestas 73.20 o espejos 70.09 o controladores 85.37 en 87.08/87.14) o no existe en Supabase, RECHÁZALO con fundamento jurídico exacto.
-           - Si el código sugerido por el usuario ES técnicamente superior o correcto según la aclaración aportada, ACÉPTALO y actualiza la clasificación.
-           - Redacta el veredicto claro en 'dictamen_comparativo_subpartida'.
-        B) SI EL ÍTEM ERA UN CONJUNTO HETEROGÉNEO A DESGLOSAR (ej. "Electrical components") Y EL USUARIO SUBIÓ FACTURA/LISTA DESGLOSADA O PIDIÓ ABRIRLO EN SUS SUBCOMPONENTES:
-           Puedes devolver VARIOS objetos dentro de 'items_resultantes' (ej. `item_nro`: "6.1", "6.2", "6.3"...), cada uno con su propia subpartida de 10 dígitos en VERDE, tributos y VUCE. Si sigue siendo un solo ítem, devuelve una lista con 1 solo objeto en 'items_resultantes'.
-        C) Si con la nueva información o documento ya quedó despejada la duda técnica, sube 'semaforo_certeza' a "VERDE" (95%+) y deja vacías las listas de documentos pendientes. Si aún falta un dato indispensable, mantén AMARILLO/ROJO e indica exactamente qué documento adicional falta.
-
-        Devuelve EXCLUSIVAMENTE un objeto JSON válido con esta estructura:
+        Devuelve EXCLUSIVAMENTE un objeto JSON válido:
         {{
           "resumen_subsanacion": "Síntesis ejecutiva de lo resuelto o del juicio comparativo entre subpartidas",
           "items_resultantes": [
@@ -818,6 +829,9 @@ async def subsanar_item_individual(
         limpiar_temporales(rutas_temp, archivos_remotos)
 
 
+# =====================================================================
+# HISTORIAL DE CLIENTES APROBADO
+# =====================================================================
 class RegistroHistorial(BaseModel):
     cliente_nit: str
     nombre_mercancia: str
@@ -827,6 +841,7 @@ class RegistroHistorial(BaseModel):
     sustento_rgi: str
     liquidacion_y_vuce: dict
 
+
 @app.post("/historial")
 async def guardar_historial(datos: RegistroHistorial):
     async with httpx.AsyncClient(timeout=15.0) as http:
@@ -834,6 +849,7 @@ async def guardar_historial(datos: RegistroHistorial):
         if r.status_code not in (200, 201):
             return JSONResponse(status_code=400, content={"detail": f"Error Supabase: {r.text}"})
         return {"mensaje": "Guardado exitosamente", "dato": r.json()}
+
 
 @app.post("/historial-lote")
 async def guardar_historial_lote(registros: List[RegistroHistorial]):
@@ -844,12 +860,14 @@ async def guardar_historial_lote(registros: List[RegistroHistorial]):
             return JSONResponse(status_code=400, content={"detail": f"Error Supabase Lote: {r.text}"})
         return {"mensaje": f"Se guardaron {len(payload)} ítems en el historial", "cantidad": len(payload)}
 
+
 @app.get("/historial")
 async def listar_historial():
     async with httpx.AsyncClient(timeout=15.0) as http:
         r = await http.get(f"{SUPABASE_URL}/rest/v1/historial_agencia?select=*&order=fecha_registro.desc&limit=60", headers=sb_headers())
         return r.json() if r.status_code == 200 else []
-        
+
+
 # =====================================================================
 # MEJORA 5: VALIDADOR ESTRICTO DE CASILLA 91 (RESOLUCIÓN 057 DE 2015)
 # =====================================================================
@@ -858,6 +876,7 @@ class SolicitudValidarCasilla91(BaseModel):
     borrador_casilla_91: str
     contexto_mercancia: str = ""
     estado_mercancia: str = "Nueva"
+
 
 def seleccionar_prefijos_res057(subpartida: str):
     digs = re.sub(r"\D", "", subpartida or "")
@@ -882,47 +901,52 @@ def seleccionar_prefijos_res057(subpartida: str):
         prefijos.append("84")
     if cap == 85:
         prefijos.append("85")
-    if part4 in {"8701","8702","8703","8704","8705","8711"}:
+    if part4 in {"8701", "8702", "8703", "8704", "8705", "8711"}:
         prefijos.append("8701-8711")
-    if part4 in {"8708","8714"}:
+    if part4 in {"8708", "8714"}:
         prefijos.append("8708-8714")
     if cap == 90:
         prefijos.append("90")
     return prefijos
 
+
 @app.post("/validar-casilla91")
 async def validar_descripcion_minima_casilla91(req: SolicitudValidarCasilla91):
-    """
-    Audita un borrador de Casilla 91 contra la Resolución 057 de 2015 MinCIT-DIAN,
-    detecta expresiones prohibidas, omisión de SERIAL/Marca/Referencia/Composición,
-    y genera el texto estructurado en MAYÚSCULAS listo para declaración MUISCA/SYGA.
-    """
     try:
         cod = normalizar_subpartida_10(req.subpartida_10_digitos)
         borrador = (req.borrador_casilla_91 or "").strip()
 
-        # 1. Validaciones deterministas inmediatas (alertas duras DIAN)
         alertas_duras = []
-        palabras_prohibidas = re.findall(r"\b(ETC\.?|VARIOS|ACCESORIOS EN GENERAL|REPUESTOS EN GENERAL|MISCELANEOS|ASSORTED)\b", borrador.upper())
+        palabras_prohibidas = re.findall(
+            r"\b(ETC\.?|VARIOS|ACCESORIOS EN GENERAL|REPUESTOS EN GENERAL|MISCELANEOS|ASSORTED)\b",
+            borrador.upper()
+        )
         if palabras_prohibidas:
-            alertas_duras.append(f"PALABRA PROHIBIDA EN CASILLA 91 DETECTADA ({', '.join(set(palabras_prohibidas))}): La DIAN rechaza descripciones abiertas o genéricas.")
+            alertas_duras.append(
+                f"PALABRA PROHIBIDA EN CASILLA 91 DETECTADA ({', '.join(set(palabras_prohibidas))}): La DIAN rechaza descripciones abiertas o genéricas."
+            )
         if "MARCA" not in borrador.upper():
             alertas_duras.append("Falta atributo explícito 'MARCA:' (si físicamente no ostenta marca, debe declararse expresamente 'MARCA: NO TIENE' o 'SIN MARCA').")
         if not any(k in borrador.upper() for k in ("REF", "REFERENCIA", "MODELO", "PART")):
             alertas_duras.append("Falta atributo explícito 'REFERENCIA:' o 'MODELO:' (si no trae, declarar 'REFERENCIA: NO TIENE' tras verificación física).")
 
-        # 2. Consultar en Supabase la descripción oficial de la subpartida y las reglas Res. 057/2015
         prefijos = seleccionar_prefijos_res057(cod)
         prefs_str = ",".join([f'"{p}"' for p in prefijos])
         fila_arancel = {}
         reglas_db = []
 
         async with httpx.AsyncClient(timeout=15.0) as http:
-            r_a = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?subpartida=eq.{cod}&select=subpartida,descripcion,unidad_fisica_dian", headers=sb_headers())
+            r_a = await http.get(
+                f"{SUPABASE_URL}/rest/v1/arancel_dian?subpartida=eq.{cod}&select=subpartida,descripcion,unidad_fisica_dian",
+                headers=sb_headers()
+            )
             if r_a.status_code == 200 and r_a.json():
                 fila_arancel = r_a.json()[0]
 
-            r_reg = await http.get(f"{SUPABASE_URL}/rest/v1/reglas_descripcion_minima?prefijo_arancel=in.({prefs_str})&select=*", headers=sb_headers())
+            r_reg = await http.get(
+                f"{SUPABASE_URL}/rest/v1/reglas_descripcion_minima?prefijo_arancel=in.({prefs_str})&select=*",
+                headers=sb_headers()
+            )
             if r_reg.status_code == 200:
                 reglas_db = r_reg.json()
 
@@ -940,17 +964,13 @@ async def validar_descripcion_minima_casilla91(req: SolicitudValidarCasilla91):
         - CONTEXTO DE LA MERCANCÍA EN FACTURA: {req.contexto_mercancia}
         - BORRADOR ACTUAL DE CASILLA 91: "{borrador}"
         - HALLAZGOS AUTOMÁTICOS DETECTADOS: {json.dumps(alertas_duras, ensure_ascii=False)}
-        - REGLAS OFICIALES RESOLUCIÓN 057 DE 2015 EN SUPABASE PARA ESTE CÓDIGO: {json.dumps(reglas_db, ensure_ascii=False)}
+        - REGLAS OFICIALES RESOLUCIÓN 057 DE 2015 EN SUPABASE: {json.dumps(reglas_db, ensure_ascii=False)}
 
         INSTRUCCIONES ESTRICTAS:
         1. Verifica atributo por atributo exigido por la Resolución 057 de 2015 para la subpartida {cod}.
-        2. Clasifica cada atributo obligatorio como "CUMPLIDO", "FALTANTE" o "INCOMPLETO / RIESGOSO".
-        3. Determina el 'estado_casilla_91':
-           - "APROBADA PARA MUISCA": solo si están todos los atributos obligatorios completos en español, sin "etc." ni datos pendientes.
-           - "REQUIERE COMPLETAR DATOS": si faltan atributos técnicos no críticos (ej. uso, dimensiones, acabado) o falta poner placeholders confirmados.
-           - "RIESGO DE APREHENSIÓN / SANCIÓN": si falta SERIAL/VIN en máquina/equipo singularizado, falta composición % en textiles/químicos, falta capellada/suela en calzado, o contiene términos genéricos prohibidos ("etc.", "repuestos varios").
-        4. Redacta en 'texto_blindado_muisca_mayusculas' la redacción oficial perfecta en ESPAÑOL y en MAYÚSCULAS lista para pegar en la Casilla 91 de MUISCA/SYGA.
-           IMPORTANTE: NUNCA inventes números de serie, marcas, voltajes o porcentajes falsos; si un dato obligatorio no está en el borrador/contexto, pon un marcador visible entre corchetes como `[COMPLETAR SERIAL O INDICAR SIN SERIAL]`, `[COMPLETAR MARCA O SIN MARCA]`, `[COMPLETAR VOLTAJE V]` para que el liquidador lo llene con el dato real antes de transmitir.
+        2. Clasifica cada atributo obligatorio como "CUMPLIDO", "FALTANTE" o "INCOMPLETO".
+        3. Determina el 'estado_casilla_91': "APROBADA PARA MUISCA", "REQUIERE COMPLETAR DATOS" o "RIESGO DE APREHENSIÓN / SANCIÓN".
+        4. Redacta en 'texto_blindado_muisca_mayusculas' la redacción oficial en ESPAÑOL y en MAYÚSCULAS lista para MUISCA/SYGA (usa marcadores entre [CORCHETES] si falta un dato real como serial o marca, sin inventarlo).
 
         Devuelve EXCLUSIVAMENTE un objeto JSON válido:
         {{
@@ -960,13 +980,13 @@ async def validar_descripcion_minima_casilla91(req: SolicitudValidarCasilla91):
           "exige_serial_singularizado": {str(exige_serial_norma).lower()},
           "checklist_atributos_res057": [
             {{
-              "atributo": "Ej: Producto / Marca / Referencia / Serial / Voltaje / Uso",
+              "atributo": "Producto / Marca / Referencia / Serial / Uso",
               "estado": "CUMPLIDO | FALTANTE | INCOMPLETO",
-              "detalle": "Qué tiene actualmente o qué exige la DIAN"
+              "detalle": "Detalle técnico"
             }}
           ],
           "alertas_sancion_o_aprehension": ["Lista concreta de riesgos detectados en inspección DIAN"],
-          "texto_blindado_muisca_mayusculas": "PRODUCTO: ...; MARCA: ...; REFERENCIA: ...; SERIAL: ...; USO: ...; CARACTERISTICAS TECNICAS: ..."
+          "texto_blindado_muisca_mayusculas": "PRODUCTO: ...; MARCA: ...; REFERENCIA: ...; SERIAL: ...; USO: ..."
         }}
         """
 
@@ -978,6 +998,7 @@ async def validar_descripcion_minima_casilla91(req: SolicitudValidarCasilla91):
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"detail": f"Error auditando Casilla 91: {str(e)}"})
+
 
 # =====================================================================
 # MEJORA 6: GESTOR Y EXTRACTOR AUTOMÁTICO DE RESOLUCIONES OFICIALES DIAN
@@ -992,6 +1013,7 @@ async def listar_resoluciones_dian(capitulo: str = ""):
         )
         return r.json() if r.status_code == 200 else []
 
+
 class NuevaResolucionManual(BaseModel):
     numero_resolucion: str
     fecha_resolucion: str = ""
@@ -999,6 +1021,7 @@ class NuevaResolucionManual(BaseModel):
     producto_resuelto: str
     criterio_rgi_vinculante: str
     palabras_clave: str = ""
+
 
 @app.post("/resoluciones-manual")
 async def guardar_resolucion_manual(req: NuevaResolucionManual):
@@ -1022,13 +1045,9 @@ async def guardar_resolucion_manual(req: NuevaResolucionManual):
             return JSONResponse(status_code=400, content={"detail": f"Error Supabase: {r.text}"})
         return {"mensaje": "Resolución DIAN guardada como precedente vinculante", "dato": r.json()}
 
+
 @app.post("/cargar-resolucion-pdf")
 async def extraer_y_guardar_resoluciones_pdf(archivos: List[UploadFile] = File(...)):
-    """
-    Recibe 1 o varios PDFs de Resoluciones de Clasificación Arancelaria de la DIAN,
-    extrae automáticamente Número, Fecha, Producto, Subpartida de 10 dígitos y Sustento RGI,
-    y los inserta en Supabase como precedentes vinculantes para futuras clasificaciones.
-    """
     archivos_remotos, rutas_temp = [], []
     try:
         client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
