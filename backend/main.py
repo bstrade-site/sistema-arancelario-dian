@@ -830,42 +830,122 @@ async def subsanar_item_individual(
 
 
 # =====================================================================
-# HISTORIAL DE CLIENTES APROBADO
+# HISTORIAL CONSOLIDADO POR CLIENTE + NO. FACTURA (UPSERT + BUSCADOR)
 # =====================================================================
 class RegistroHistorial(BaseModel):
     cliente_nit: str
+    numero_factura: str = "SIN-FACTURA"
     nombre_mercancia: str
     subpartida_10_digitos: str
     certeza: str
     perfil_merceologico: dict
     sustento_rgi: str
     liquidacion_y_vuce: dict
+    descripcion_minima_casilla91: str = ""
+
+
+def preparar_fila_historial(datos: RegistroHistorial) -> dict:
+    cli = (datos.cliente_nit or "CLIENTE GENERAL").strip().upper()
+    cli = re.sub(r"\s*\(FACT\.\s*[^)]+\)", "", cli).strip() or "CLIENTE GENERAL"
+    fac = (datos.numero_factura or "SIN-FACTURA").strip().upper() or "SIN-FACTURA"
+    nom = (datos.nombre_mercancia or "MERCANCIA").strip()
+    # Si es ítem de factura ("Ítem 1: Rear axle"), usar el número/nombre base como llave estable
+    clave = re.sub(r"\s+", " ", nom.upper()).strip()[:180]
+    return {
+        "cliente_nit": cli,
+        "numero_factura": fac,
+        "item_clave": clave,
+        "nombre_mercancia": nom,
+        "subpartida_10_digitos": normalizar_subpartida_10(datos.subpartida_10_digitos),
+        "certeza": datos.certeza,
+        "perfil_merceologico": datos.perfil_merceologico,
+        "sustento_rgi": datos.sustento_rgi,
+        "liquidacion_y_vuce": datos.liquidacion_y_vuce,
+        "descripcion_minima_casilla91": datos.descripcion_minima_casilla91 or "",
+        "fecha_registro": "now()"
+    }
 
 
 @app.post("/historial")
 async def guardar_historial(datos: RegistroHistorial):
+    headers_up = sb_headers()
+    headers_up["Prefer"] = "resolution=merge-duplicates,return=representation"
+    fila = preparar_fila_historial(datos)
     async with httpx.AsyncClient(timeout=15.0) as http:
-        r = await http.post(f"{SUPABASE_URL}/rest/v1/historial_agencia", headers=sb_headers(), json=datos.model_dump())
+        r = await http.post(
+            f"{SUPABASE_URL}/rest/v1/historial_agencia?on_conflict=cliente_nit,numero_factura,item_clave",
+            headers=headers_up,
+            json=fila
+        )
         if r.status_code not in (200, 201):
             return JSONResponse(status_code=400, content={"detail": f"Error Supabase: {r.text}"})
-        return {"mensaje": "Guardado exitosamente", "dato": r.json()}
+        return {"mensaje": "Actualizado en Base Consolidada", "dato": r.json()}
 
 
 @app.post("/historial-lote")
 async def guardar_historial_lote(registros: List[RegistroHistorial]):
-    payload = [reg.model_dump() for reg in registros]
+    headers_up = sb_headers()
+    headers_up["Prefer"] = "resolution=merge-duplicates,return=representation"
+    mapa_unico = {}
+    for reg in registros:
+        f = preparar_fila_historial(reg)
+        llave = (f["cliente_nit"], f["numero_factura"], f["item_clave"])
+        mapa_unico[llave] = f
+    payload = list(mapa_unico.values())
+
     async with httpx.AsyncClient(timeout=25.0) as http:
-        r = await http.post(f"{SUPABASE_URL}/rest/v1/historial_agencia", headers=sb_headers(), json=payload)
+        r = await http.post(
+            f"{SUPABASE_URL}/rest/v1/historial_agencia?on_conflict=cliente_nit,numero_factura,item_clave",
+            headers=headers_up,
+            json=payload
+        )
         if r.status_code not in (200, 201):
             return JSONResponse(status_code=400, content={"detail": f"Error Supabase Lote: {r.text}"})
-        return {"mensaje": f"Se guardaron {len(payload)} ítems en el historial", "cantidad": len(payload)}
+        return {"mensaje": f"Se consolidaron/actualizaron {len(payload)} partidas de la factura (sin duplicar versiones anteriores).", "cantidad": len(payload)}
 
 
 @app.get("/historial")
-async def listar_historial():
+async def listar_historial(q: str = ""):
+    termino = (q or "").strip()
+    url = f"{SUPABASE_URL}/rest/v1/historial_agencia?select=*&order=fecha_registro.desc&limit=250"
+    if termino:
+        t_limpio = re.sub(r"[(),*]", "", termino)
+        t_cod = normalizar_subpartida_10(t_limpio) if len(re.sub(r"\D", "", t_limpio)) == 10 else t_limpio
+        filtro_or = (
+            f"subpartida_10_digitos.ilike.*{t_cod}*,"
+            f"subpartida_10_digitos.ilike.*{t_limpio}*,"
+            f"numero_factura.ilike.*{t_limpio}*,"
+            f"cliente_nit.ilike.*{t_limpio}*,"
+            f"nombre_mercancia.ilike.*{t_limpio}*"
+        )
+        url = f"{SUPABASE_URL}/rest/v1/historial_agencia?or=({filtro_or})&select=*&order=fecha_registro.desc&limit=250"
+
     async with httpx.AsyncClient(timeout=15.0) as http:
-        r = await http.get(f"{SUPABASE_URL}/rest/v1/historial_agencia?select=*&order=fecha_registro.desc&limit=60", headers=sb_headers())
+        r = await http.get(url, headers=sb_headers())
         return r.json() if r.status_code == 200 else []
+
+
+@app.delete("/historial/{registro_id}")
+async def eliminar_registro_historial(registro_id: int):
+    async with httpx.AsyncClient(timeout=15.0) as http:
+        r = await http.delete(f"{SUPABASE_URL}/rest/v1/historial_agencia?id=eq.{registro_id}", headers=sb_headers())
+        if r.status_code not in (200, 204):
+            return JSONResponse(status_code=400, content={"detail": f"No se pudo eliminar: {r.text}"})
+        return {"ok": True}
+
+
+@app.delete("/historial-factura")
+async def eliminar_factura_completa_historial(cliente_nit: str, numero_factura: str):
+    cli = cliente_nit.strip().upper()
+    fac = numero_factura.strip().upper()
+    async with httpx.AsyncClient(timeout=15.0) as http:
+        r = await http.delete(
+            f"{SUPABASE_URL}/rest/v1/historial_agencia?cliente_nit=eq.{cli}&numero_factura=eq.{fac}",
+            headers=sb_headers()
+        )
+        if r.status_code not in (200, 204):
+            return JSONResponse(status_code=400, content={"detail": f"No se pudo limpiar factura: {r.text}"})
+        return {"ok": True}
 
 
 # =====================================================================
