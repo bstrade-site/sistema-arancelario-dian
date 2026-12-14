@@ -1,14 +1,12 @@
-
 <!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CEXTAC · Consola de Clasificación y Cumplimiento Aduanero DIAN v3.3</title>
+  <title>CEXTAC · Consola de Clasificación y Cumplimiento Aduanero DIAN v3.6</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
-    /* Respaldo nativo blindado: impide que la interfaz se desarme si falla el CDN externo */
     .hidden { display: none !important; }
     body {
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -33,16 +31,13 @@
   <header class="topbar-fallback bg-slate-900 text-white py-4 px-6 shadow-md no-print">
     <div class="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-3">
       <div>
-        <h1 class="text-xl font-bold tracking-tight">⚖️ Consola de Clasificación y Cumplimiento en Puerto DIAN (v3.3)</h1>
-        <p class="text-xs text-slate-300">Multi-IA (Gemini + Groq) · Subsanación Documental y Juicio Comparativo · 7.994 Subpartidas · Circular 004/2024</p>
+        <h1 class="text-xl font-bold tracking-tight">⚖️ Consola de Clasificación y Cumplimiento en Puerto DIAN (v3.6)</h1>
+        <p class="text-xs text-slate-300">CEXTAC Business Group · Multi-IA (Gemini + Groq) · Casilla 91 Res. 057 · 7.994 Subpartidas · Circular 004/2024</p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <button type="button" onclick="abrirModalResoluciones()" class="text-xs bg-indigo-700 hover:bg-indigo-600 text-white font-semibold px-3 py-1.5 rounded-lg border border-indigo-400 cursor-pointer">
-       📜 Resoluciones DIAN
-     </button>
-     <button type="button" onclick="abrirPanelCobertura()" class="text-xs bg-slate-700 hover:bg-slate-600 text-white font-semibold px-3 py-1.5 rounded-lg border border-slate-500 cursor-pointer">
-       📊 Ver Capítulos en Supabase
-     </button>
+          📜 Resoluciones DIAN
+        </button>
         <button type="button" onclick="abrirPanelCobertura()" class="text-xs bg-slate-700 hover:bg-slate-600 text-white font-semibold px-3 py-1.5 rounded-lg border border-slate-500 cursor-pointer">
           📊 Ver Capítulos en Supabase
         </button>
@@ -86,11 +81,16 @@
       </div>
 
       <form id="formClasificar" class="space-y-4">
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-5 gap-3">
           <div>
-            <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Importador / NIT</label>
-            <input type="text" id="cliente_nit" placeholder="Ej: ZAZU COLOMBIA SAS - 901626658-1"
+            <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Importador / Cliente *</label>
+            <input type="text" id="cliente_nit" placeholder="Ej: ZAZU COLOMBIA SAS"
               class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-600 outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase text-slate-600 mb-1">No. Factura / DO</label>
+            <input type="text" id="numero_factura_input" placeholder="Ej: LA2025102801"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-blue-600 outline-none" />
           </div>
           <div>
             <label class="block text-xs font-bold uppercase text-slate-600 mb-1">País de Origen (TLC)</label>
@@ -98,15 +98,15 @@
               class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-600 outline-none" />
           </div>
           <div>
-            <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Condición de Mercancía</label>
+            <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Condición Mercancía</label>
             <select id="estado_mercancia" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-blue-600 outline-none">
-              <option value="Nueva (Año modelo vigente)">Nueva (Año modelo vigente)</option>
-              <option value="Nueva de saldo / año anterior">Nueva (Saldo / Año anterior)</option>
-              <option value="Usada / Remanufacturada">Usada / Remanufacturada (Alerta Licencia Previa)</option>
+              <option value="Nueva (Año modelo vigente)">Nueva (Año vigente)</option>
+              <option value="Nueva de saldo / año anterior">Nueva (Saldo / Año ant.)</option>
+              <option value="Usada / Remanufacturada">Usada / Remanufacturada</option>
             </select>
           </div>
           <div id="cajaSubpartidaCliente">
-            <label class="block text-xs font-bold uppercase text-indigo-700 mb-1">🔍 Subpartida Sugerida (Comparar)</label>
+            <label class="block text-xs font-bold uppercase text-indigo-700 mb-1">🔍 Subpartida Sugerida</label>
             <input type="text" id="subpartida_cliente" placeholder="Ej: 8430.10.00.00"
               class="w-full border-2 border-indigo-200 bg-indigo-50/40 rounded-lg px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-indigo-600 outline-none" />
           </div>
@@ -149,7 +149,7 @@
       </form>
 
       <div id="mensajeCarga" class="hidden mt-4 p-4 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-900">
-        ⏳ <strong>Procesando documentos, cruzando contra las 7.994 subpartidas y 3.760 requisitos VUCE en Supabase...</strong>
+        ⏳ <strong>Procesando documentos, cruzando contra las 7.994 subpartidas, Resoluciones DIAN y 3.760 requisitos VUCE...</strong>
         (En facturas con múltiples ítems el análisis toma entre 30 y 65 segundos).
       </div>
     </section>
@@ -169,7 +169,7 @@
             📥 Exportar Sábana a Excel (.xlsx)
           </button>
           <button type="button" onclick="guardarFacturaEnHistorial()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow cursor-pointer">
-            💾 Guardar Todos en Historial
+            💾 Consolidar / Actualizar Factura en Base Histórica
           </button>
           <button type="button" onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow cursor-pointer">
             🖨️ Imprimir Dictamen PDF
@@ -190,7 +190,7 @@
       <div class="border-2 border-slate-800 rounded-xl overflow-hidden">
         <div class="bg-slate-900 text-white px-4 py-3 flex flex-col sm:flex-row justify-between sm:items-center gap-1">
           <h3 class="text-sm font-bold uppercase tracking-wide">📋 Desglose Arancelario Línea por Línea (10 Dígitos DIAN)</h3>
-          <span class="text-xs text-amber-300 font-semibold no-print">💡 Usa "🛠️ Subsanar / Comparar" en cualquier fila para adjuntar ficha, aclarar o comparar otra subpartida</span>
+          <span class="text-xs text-amber-300 font-semibold no-print">💡 Al pulsar "Consolidar Factura", se actualiza la última versión sin duplicar registros viejos</span>
         </div>
         <div class="overflow-x-auto">
           <table class="w-full text-left border-collapse text-xs">
@@ -201,7 +201,7 @@
                 <th class="p-3">Subpartida DIAN y Acción</th>
                 <th class="p-3">Tributos Oficiales</th>
                 <th class="p-3">Sustento RGI / Qué Documento Pedir para Subsanar</th>
-                <th class="p-3">Requisitos VUCE / Entidad y Desc. Mínima</th>
+                <th class="p-3">Requisitos VUCE / Entidad y Casilla 91</th>
               </tr>
             </thead>
             <tbody id="tablaItemsFactura" class="divide-y divide-slate-200"></tbody>
@@ -232,13 +232,13 @@
           <p id="resFuenteBD" class="text-xs mt-1"></p>
         </div>
         <div class="flex gap-2 no-print">
-          <button type="button" id="btnGuardarHistorial" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow cursor-pointer">💾 Aprobar y Guardar</button>
+          <button type="button" id="btnGuardarHistorial" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow cursor-pointer">💾 Consolidar / Actualizar en Base</button>
           <button type="button" onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow cursor-pointer">🖨️ Descargar Dictamen PDF</button>
         </div>
       </div>
 
       <div id="bloqueDocsSugeridosInd" class="hidden bg-amber-50 border-2 border-amber-400 p-4 rounded-xl no-print">
-        <h3 class="text-sm font-bold text-amber-950 mb-1">📄 Documentos Técnicos Sugeridos por el Sistema para Alcanzar Certeza VERDE (Sin Inspección Física)</h3>
+        <h3 class="text-sm font-bold text-amber-950 mb-1">📄 Documentos Técnicos Sugeridos por el Sistema para Alcanzar Certeza VERDE</h3>
         <ul id="resDocsSugeridosInd" class="list-disc list-inside text-xs text-amber-900 space-y-1"></ul>
       </div>
 
@@ -307,24 +307,103 @@
         <div class="flex justify-between items-center mb-1">
           <h3 class="text-sm font-bold text-blue-950">Borrador de Descripción Mínima (Resolución 057 de 2015)</h3>
           <div class="flex gap-2 no-print">
-         <button type="button" onclick="abrirModalCasilla91(-1)" class="text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-3 py-1 rounded shadow cursor-pointer">🛡️ Auditar Casilla 91 (Res. 057)</button>
-         <button type="button" onclick="copiarDescripcionMinima()" class="text-xs bg-blue-700 hover:bg-blue-800 text-white px-2.5 py-1 rounded cursor-pointer">Copiar texto</button>
-       </div>
+            <button type="button" onclick="abrirModalCasilla91(-1)" class="text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-3 py-1 rounded shadow cursor-pointer">🛡️ Auditar Casilla 91 (Res. 057)</button>
+            <button type="button" onclick="copiarDescripcionMinima()" class="text-xs bg-blue-700 hover:bg-blue-800 text-white px-2.5 py-1 rounded cursor-pointer">Copiar texto</button>
+          </div>
         </div>
         <p id="resDescMinima" class="text-sm font-mono text-blue-900"></p>
       </div>
     </section>
 
-    <!-- HISTORIAL -->
-    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 no-print">
-      <div class="flex justify-between items-center mb-4">
-        <h2 class="text-lg font-bold text-slate-900">📚 Base Histórica de Clientes Aprobada</h2>
-        <button type="button" onclick="cargarHistorial()" class="text-xs text-blue-700 font-semibold hover:underline cursor-pointer">Actualizar lista</button>
+    <!-- ====================================================================== -->
+    <!-- BASE MAESTRA CONSOLIDADA DE PARTIDAS POR CLIENTE Y FACTURA + BUSCADOR  -->
+    <!-- ====================================================================== -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 no-print space-y-4">
+      <div class="flex flex-col md:flex-row justify-between md:items-center gap-3 border-b pb-3">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">📚 Base Consolidada de Diagnósticos por Cliente, Factura y Subpartida</h2>
+          <p class="text-xs text-slate-500">Solo conserva la última verificación aprobada por Cliente + Factura + Ítem (sin duplicar versiones anteriores). Haz clic en cualquier fila para ver el diagnóstico completo.</p>
+        </div>
+        <button type="button" onclick="cargarHistorial()" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-3 py-2 rounded-lg border cursor-pointer shrink-0">
+          🔄 Actualizar Base
+        </button>
       </div>
-      <div id="tablaHistorial" class="text-sm text-slate-600 overflow-x-auto">Cargando historial...</div>
+
+      <!-- Buscador instantáneo por Subpartida, Factura, Cliente o Mercancía -->
+      <div class="flex flex-col sm:flex-row gap-2">
+        <input type="text" id="buscadorHistorial"
+          oninput="filtrarHistorialLocal()"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();buscarHistorialServidor();}"
+          placeholder="🔎 Buscar por Subpartida (ej: 8714.10.90.00 o 8537), No. de Factura (ej: LA2025102801), Cliente o Mercancía..."
+          class="flex-1 border-2 border-slate-300 rounded-lg px-3.5 py-2 text-sm focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 outline-none" />
+        <button type="button" onclick="buscarHistorialServidor()" class="bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold px-4 py-2 rounded-lg shadow cursor-pointer">
+          Buscar en Base
+        </button>
+        <button type="button" onclick="document.getElementById('buscadorHistorial').value='';cargarHistorial();" class="bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold px-3 py-2 rounded-lg cursor-pointer">
+          Ver Todos
+        </button>
+      </div>
+
+      <div id="contadorHistorial" class="text-xs font-semibold text-slate-500"></div>
+      <div id="tablaHistorial" class="text-sm text-slate-600 overflow-x-auto">Cargando base consolidada...</div>
     </section>
 
   </main>
+
+  <!-- MODAL DETALLE COMPLETO DE UN DIAGNÓSTICO GUARDADO EN HISTORIAL -->
+  <div id="modalDetalleHistorial" class="hidden fixed inset-0 bg-slate-900/75 z-50 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto border-2 border-slate-800 p-6 space-y-4">
+      <div class="flex justify-between items-start border-b pb-3">
+        <div>
+          <span id="detHistMeta" class="text-[11px] font-bold uppercase tracking-wider text-indigo-700"></span>
+          <h3 id="detHistMercancia" class="text-lg font-extrabold text-slate-900 mt-0.5"></h3>
+          <div class="flex items-center gap-2 mt-1">
+            <span id="detHistSubpartida" class="text-2xl font-mono font-extrabold text-blue-900"></span>
+            <span id="detHistCerteza" class="px-2.5 py-0.5 rounded-full text-xs font-bold"></span>
+          </div>
+        </div>
+        <button type="button" onclick="document.getElementById('modalDetalleHistorial').classList.add('hidden')" class="text-slate-400 hover:text-slate-800 font-bold text-lg cursor-pointer">✕</button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div class="bg-slate-50 border rounded-xl p-3 space-y-1">
+          <strong class="uppercase text-slate-500 block">💰 Tributos Determinados</strong>
+          <div id="detHistTributos" class="text-slate-900 space-y-1"></div>
+        </div>
+        <div class="bg-slate-50 border rounded-xl p-3 space-y-1">
+          <strong class="uppercase text-slate-500 block">🏛️ Requisitos VUCE / Puerto</strong>
+          <div id="detHistRequisitos" class="text-slate-900"></div>
+        </div>
+      </div>
+
+      <div class="bg-slate-50 border rounded-xl p-3.5 text-xs space-y-1">
+        <strong class="uppercase text-slate-500 block">⚖️ Sustento Técnico y Jurídico RGI (Diagnóstico Realizado)</strong>
+        <div id="detHistSustento" class="text-slate-800 whitespace-pre-line leading-relaxed"></div>
+      </div>
+
+      <div id="detHistPerfilBox" class="bg-slate-50 border rounded-xl p-3.5 text-xs space-y-1">
+        <strong class="uppercase text-slate-500 block">🔬 Perfil Merceológico / Datos de Factura</strong>
+        <div id="detHistPerfil" class="text-slate-800"></div>
+      </div>
+
+      <div id="detHistCasilla91Box" class="bg-blue-50 border border-blue-200 rounded-xl p-3.5 text-xs space-y-1">
+        <div class="flex justify-between items-center">
+          <strong class="uppercase text-blue-950">🛡️ Descripción Mínima Casilla 91 (Res. 057/2015)</strong>
+          <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('detHistCasilla91').textContent);alert('Casilla 91 copiada.');" class="bg-blue-700 text-white px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer">Copiar</button>
+        </div>
+        <p id="detHistCasilla91" class="font-mono text-blue-950 mt-1"></p>
+      </div>
+
+      <div class="flex justify-between items-center pt-2 border-t">
+        <button type="button" id="btnEliminarRegistroDetalle" class="text-xs text-red-600 hover:text-red-800 font-bold cursor-pointer">
+          🗑️ Eliminar este registro de la base
+        </button>
+        <button type="button" onclick="document.getElementById('modalDetalleHistorial').classList.add('hidden')" class="bg-slate-800 text-white text-xs font-bold px-5 py-2 rounded-lg cursor-pointer">
+          Cerrar Ficha
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- MODAL MEJORA 4: SUBSANAR ÍTEM / SUBIR FICHA / COMPARAR SUBPARTIDA -->
   <div id="modalSubsanar" class="hidden fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4 no-print">
@@ -353,13 +432,12 @@
         <label class="block text-xs font-bold text-indigo-950 mb-1">⚖️ Vía 1 (Opcional): Ingresar Subpartida Sugerida para Juicio Comparativo (10 dígitos)</label>
         <input type="text" id="modSubpartidaSugerida" placeholder="Ej: 8708.50.11.00 o 8512.20.90.00"
           class="w-full border border-indigo-300 rounded-lg px-3 py-2 text-sm font-mono bg-white focus:ring-2 focus:ring-indigo-600 outline-none" />
-        <p class="text-[11px] text-indigo-800 mt-1">El motor consultará ambos códigos en Supabase y determinará jurídicamente cuál es el correcto por RGI y Notas Legales.</p>
       </div>
 
       <div>
-        <label class="block text-xs font-bold text-slate-700 mb-1">✍️ Vía 2 (Opcional): Aclaración Técnica / Respuesta del Proveedor o Desglose de Valores</label>
+        <label class="block text-xs font-bold text-slate-700 mb-1">✍️ Vía 2 (Opcional): Aclaración Técnica / Respuesta del Proveedor o Desglose</label>
         <textarea id="modAclaracionTexto" rows="3"
-          placeholder="Ej: El proveedor confirma que las llantas 4.50-12 vienen montadas sobre el rin. / O escribe el desglose del kit eléctrico para dividir la fila..."
+          placeholder="Ej: El proveedor confirma que las llantas 4.50-12 vienen montadas sobre el rin. / O escribe el desglose del kit eléctrico..."
           class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-600 outline-none"></textarea>
       </div>
 
@@ -393,8 +471,102 @@
     </div>
   </div>
 
+  <!-- MODAL MEJORA 5: VALIDADOR ESTRICTO DE CASILLA 91 (RESOLUCIÓN 057 DE 2015) -->
+  <div id="modalCasilla91" class="hidden fixed inset-0 bg-slate-900/75 z-50 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto border-2 border-blue-900 p-6 space-y-4">
+      <div class="flex justify-between items-start border-b pb-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-blue-800">Blindaje Anti-Aprehensión · Casilla 91 Declaración de Importación (Form. 500)</span>
+          <h3 class="text-lg font-extrabold text-slate-900">🛡️ Validador de Descripciones Mínimas (Resolución 057 de 2015)</h3>
+          <p id="c91Subtitulo" class="text-xs text-slate-600 mt-0.5"></p>
+        </div>
+        <button type="button" onclick="cerrarModalCasilla91()" class="text-slate-400 hover:text-slate-800 font-bold text-lg cursor-pointer">✕</button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Subpartida DIAN (10 dígitos)</label>
+          <input type="text" id="c91SubpartidaInput" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono" />
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-bold text-slate-700 mb-1">Borrador actual de Casilla 91</label>
+          <textarea id="c91BorradorInput" rows="3" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono"></textarea>
+        </div>
+      </div>
+
+      <button type="button" id="btnEjecutarC91" onclick="ejecutarAuditoriaCasilla91()"
+        class="w-full bg-blue-800 hover:bg-blue-900 text-white text-xs font-bold py-2.5 px-4 rounded-lg shadow cursor-pointer">
+        🛡️ Auditar Atributos Obligatorios (Res. 057/2015)
+      </button>
+
+      <div id="c91ResultadoBox" class="hidden space-y-3 pt-2 border-t">
+        <div class="flex justify-between items-center">
+          <span class="text-xs font-bold uppercase text-slate-500">Dictamen de Cumplimiento Casilla 91:</span>
+          <span id="c91EstadoBadge"></span>
+        </div>
+
+        <div id="c91AlertasBox" class="hidden bg-red-50 border-l-4 border-red-600 p-3 rounded-r-lg text-xs text-red-900">
+          <strong>🚨 Riesgos de Aprehensión / Sanción Detectados:</strong>
+          <ul id="c91AlertasLista" class="list-disc list-inside mt-1 space-y-0.5"></ul>
+        </div>
+
+        <div class="bg-slate-50 border rounded-lg p-3">
+          <strong class="text-xs text-slate-800 block mb-1">📋 Checklist Atributo por Atributo (Res. 057 de 2015):</strong>
+          <ul id="c91Checklist" class="text-xs text-slate-700 space-y-0.5"></ul>
+        </div>
+
+        <div class="bg-emerald-50 border border-emerald-300 rounded-xl p-3 space-y-2">
+          <label class="block text-xs font-bold text-emerald-950">✅ Texto Oficial Estructurado en MAYÚSCULAS para MUISCA / SYGA:</label>
+          <textarea id="c91TextoBlindado" rows="4" class="w-full border border-emerald-400 rounded-lg p-2.5 text-xs font-mono bg-white text-slate-900"></textarea>
+          <button type="button" onclick="aplicarTextoBlindadoCasilla91()"
+            class="w-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold py-2 px-4 rounded-lg shadow cursor-pointer">
+            💾 Aplicar a la Sábana y Copiar para Declaración MUISCA
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL MEJORA 6: REPOSITORIO Y CARGADOR DE RESOLUCIONES OFICIALES DIAN -->
+  <div id="modalResoluciones" class="hidden fixed inset-0 bg-slate-900/75 z-50 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto border-2 border-indigo-900 p-6 space-y-5">
+      <div class="flex justify-between items-start border-b pb-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-700">Precedentes Jurídicos Vinculantes · Subdirección Técnica Aduanera</span>
+          <h3 class="text-lg font-extrabold text-slate-900">📜 Repositorio de Resoluciones de Clasificación Arancelaria DIAN</h3>
+          <p class="text-xs text-slate-600">Sube PDFs de Resoluciones oficiales de Clasificación o Unidades Funcionales de la DIAN (propias de tus clientes o publicadas por la Subdirección Técnica Aduanera).</p>
+        </div>
+        <button type="button" onclick="document.getElementById('modalResoluciones').classList.add('hidden')" class="text-slate-400 hover:text-slate-800 font-bold text-lg cursor-pointer">✕</button>
+      </div>
+
+      <div class="bg-indigo-50 border-2 border-dashed border-indigo-300 rounded-xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div>
+          <strong class="text-xs text-indigo-950 block">📥 Importar PDF(s) de Resoluciones Oficiales DIAN con IA</strong>
+          <span class="text-[11px] text-indigo-800">Extrae número, fecha, mercancía, subpartida de 10 dígitos y criterio RGI automáticamente.</span>
+        </div>
+        <label class="cursor-pointer bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow shrink-0">
+          + Subir PDF de Resolución DIAN
+          <input type="file" id="inputPdfResolucion" multiple accept=".pdf" class="hidden" onchange="subirPdfResolucionDIAN(event)" />
+        </label>
+      </div>
+      <div id="estadoCargaResolucion" class="hidden p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 font-semibold">
+        ⏳ Leyendo Resolución DIAN, extrayendo criterio RGI y guardando en Supabase...
+      </div>
+
+      <div>
+        <div class="flex justify-between items-center mb-2">
+          <h4 class="text-xs font-bold uppercase text-slate-600">Precedentes Vinculantes Activos en tu Supabase</h4>
+          <button type="button" onclick="cargarListaResoluciones()" class="text-xs text-indigo-700 font-semibold hover:underline cursor-pointer">Actualizar</button>
+        </div>
+        <div id="contenedorTablaResoluciones" class="border rounded-xl overflow-x-auto text-xs max-h-80 overflow-y-auto">
+          Cargando precedentes...
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>
-    // 👇 PEGA AQUÍ LA MISMA URL DE RENDER QUE PUSISTE EN CRON-JOB.ORG (SIN /health NI BARRA AL FINAL) 👇
+    // 👇 VERIFICA QUE ESTA SEA TU URL EXACTA DE RENDER (SIN BARRA AL FINAL) 👇
     const API_URL = "https://motor-arancel-dian.onrender.com";
 
     let modoActual = "individual";
@@ -403,6 +575,8 @@
     let colaArchivos = [];
     let idxItemSubsanando = null;
     let colaArchivosModal = [];
+    let idxCasilla91Actual = -1;
+    let cacheHistorial = [];
     const MIN_OFICIAL_CAP = {"14":7,"43":14,"45":9,"46":11,"50":9,"65":11,"66":6,"67":8,"78":11,"79":12,"80":9,"98":9};
 
     function cambiarModo(modo) {
@@ -504,7 +678,7 @@
         }).join("");
         resumen.innerHTML = `Total subpartidas vigentes en tu Supabase: <strong>${d.total_subpartidas_cargadas}</strong> · Capítulos al 100%: <strong>${comp} de 97</strong> · Parciales: <strong>${parc}</strong> · Faltantes: <strong>${vac}</strong>`;
       } catch (e) {
-        resumen.textContent = "Error conectando con Render. Revisa que API_URL coincida con tu URL de Render.";
+        resumen.textContent = "Error conectando con Render.";
       }
     }
 
@@ -514,14 +688,14 @@
         const r = await fetch(`${API_URL}/`);
         if (r.ok) {
           const info = await r.json();
-          badge.textContent = info.respaldo_groq_activo ? "🟢 Motor v3.3 Multi-IA Activo" : "🟢 Motor v3.3 en Línea";
+          badge.textContent = info.respaldo_groq_activo ? "🟢 Motor v3.6 Multi-IA Activo" : "🟢 Motor v3.6 en Línea";
           badge.className = "text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 px-3 py-1 rounded-full";
           cargarHistorial();
         } else {
           badge.textContent = "🔴 Revisar API_URL";
         }
       } catch (e) {
-        badge.textContent = "🔴 Sin conexión a Render (Revisar API_URL)";
+        badge.textContent = "🔴 Sin conexión a Render";
       }
     }
 
@@ -554,6 +728,9 @@
         if (modoActual === "factura") {
           document.getElementById("panelResultado").classList.add("hidden");
           ultimaFacturaResultado = data;
+          if (data.resumen_operacion?.numero_factura && !document.getElementById("numero_factura_input").value) {
+            document.getElementById("numero_factura_input").value = data.resumen_operacion.numero_factura;
+          }
           mostrarResultadoFactura(data);
         } else {
           document.getElementById("panelResultadoFactura").classList.add("hidden");
@@ -574,7 +751,7 @@
       const res = d.resumen_operacion || {};
       const items = d.items_clasificados || [];
 
-      document.getElementById("facTitulo").textContent = `Factura ${res.numero_factura || "S/N"} · ${items.length} Líneas Auditadas (${res.moneda_y_total || ""})`;
+      document.getElementById("facTitulo").textContent = `Factura ${res.numero_factura || document.getElementById("numero_factura_input").value || "S/N"} · ${items.length} Líneas Auditadas (${res.moneda_y_total || ""})`;
       document.getElementById("facSubtitulo").textContent = `Proveedor: ${res.proveedor || "-"} · Importador: ${res.importador || "-"} · Origen: ${res.pais_origen || "-"} · ${(d.documentos_analizados || []).join(" · ")}`;
       document.getElementById("facDictamenConjunto").textContent = res.dictamen_rgi2a_y_cap98_ckd || "";
 
@@ -649,11 +826,11 @@
             <td class="p-3 max-w-xs">
               <div class="font-semibold text-slate-900 mb-1">🏛️ ${it.requisitos_vuce_y_puerto || ""}</div>
               <div class="text-[11px] text-blue-900 bg-blue-50 p-1.5 rounded border border-blue-100 font-mono">
-             <strong>Casilla 91:</strong> ${it.descripcion_minima_res057 || ""}
-             <button type="button" onclick="abrirModalCasilla91(${idx})" class="no-print mt-1.5 block w-full bg-blue-800 hover:bg-blue-900 text-white font-sans font-bold text-[10px] py-1 px-2 rounded cursor-pointer">
-               🛡️ Auditar Casilla 91 (Res. 057/2015)
-             </button>
-           </div>
+                <strong>Casilla 91:</strong> ${it.descripcion_minima_res057 || ""}
+                <button type="button" onclick="abrirModalCasilla91(${idx})" class="no-print mt-1.5 block w-full bg-blue-800 hover:bg-blue-900 text-white font-sans font-bold text-[10px] py-1 px-2 rounded cursor-pointer">
+                  🛡️ Auditar Casilla 91 (Res. 057/2015)
+                </button>
+              </div>
             </td>
           </tr>`;
       }).join("");
@@ -782,22 +959,34 @@
       wsRes["!cols"] = [{ wch: 34 }, { wch: 110 }];
       XLSX.utils.book_append_sheet(wb, wsRes, "Auditoria_Operacion");
 
-      const numFac = (res.numero_factura || "Factura").replace(/[^a-zA-Z0-9_-]/g, "_");
+      const numFac = (res.numero_factura || document.getElementById("numero_factura_input").value || "Factura").replace(/[^a-zA-Z0-9_-]/g, "_");
       XLSX.writeFile(wb, `Sabana_Arancelaria_CEXTAC_${numFac}.xlsx`);
     }
 
+    // --- GUARDADO CONSOLIDADO POR CLIENTE + NO. DE FACTURA (SIN ACUMULAR VERSIONES VIEJAS) ---
     async function guardarFacturaEnHistorial() {
       if (!ultimaFacturaResultado) return;
-      const cli = document.getElementById("cliente_nit").value || ultimaFacturaResultado.resumen_operacion?.importador || "Cliente General";
-      const numFac = ultimaFacturaResultado.resumen_operacion?.numero_factura || "S/N";
+      const cli = (document.getElementById("cliente_nit").value || ultimaFacturaResultado.resumen_operacion?.importador || "CLIENTE GENERAL").trim();
+      const numFac = (document.getElementById("numero_factura_input").value || ultimaFacturaResultado.resumen_operacion?.numero_factura || "SIN-FACTURA").trim();
+
       const registros = (ultimaFacturaResultado.items_clasificados || []).map(it => ({
-        cliente_nit: `${cli} (Fact. ${numFac})`,
+        cliente_nit: cli,
+        numero_factura: numFac,
         nombre_mercancia: `Ítem ${it.item_nro}: ${it.producto_factura}`,
         subpartida_10_digitos: it.subpartida_10_digitos,
         certeza: it.semaforo_certeza,
-        perfil_merceologico: { cantidad_valor: it.cantidad_y_valor },
-        sustento_rgi: `${it.sustento_tecnico_rgi || ""} ${it.dictamen_comparativo_subpartida || ""}`.trim(),
-        liquidacion_y_vuce: { gravamen: it.gravamen, iva: it.iva, requisitos: it.requisitos_vuce_y_puerto }
+        perfil_merceologico: {
+          cantidad_y_valor: it.cantidad_y_valor,
+          descripcion_arancelaria: it.descripcion_arancelaria,
+          pais_origen: document.getElementById("pais_origen").value || ultimaFacturaResultado.resumen_operacion?.pais_origen || ""
+        },
+        sustento_rgi: [it.sustento_tecnico_rgi, it.dictamen_comparativo_subpartida].filter(Boolean).join("\n\nJuicio Comparativo: "),
+        liquidacion_y_vuce: {
+          gravamen: it.gravamen,
+          iva: it.iva,
+          requisitos: it.requisitos_vuce_y_puerto
+        },
+        descripcion_minima_casilla91: it.descripcion_minima_res057 || ""
       }));
 
       const r = await fetch(`${API_URL}/historial-lote`, {
@@ -805,10 +994,13 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(registros)
       });
+      const resJson = await r.json();
       if (r.ok) {
-        alert(`✅ Se guardaron las ${registros.length} líneas en la Base Histórica de tu Agencia.`);
+        alert(`✅ ${resJson.mensaje}`);
         cargarHistorial();
-      } else alert("No se pudo guardar el lote en el historial.");
+      } else {
+        alert("No se pudo consolidar la factura: " + (resJson.detail || ""));
+      }
     }
 
     function mostrarResultado(d) {
@@ -904,7 +1096,8 @@
     document.getElementById("btnGuardarHistorial").addEventListener("click", async () => {
       if (!ultimoResultado) return;
       const payload = {
-        cliente_nit: document.getElementById("cliente_nit").value || "Cliente General",
+        cliente_nit: document.getElementById("cliente_nit").value || "CLIENTE GENERAL",
+        numero_factura: document.getElementById("numero_factura_input").value || "SIN-FACTURA",
         nombre_mercancia: ultimoResultado.perfil_merceologico?.nombre_tecnico || document.getElementById("descripcion").value.slice(0, 120),
         subpartida_10_digitos: ultimoResultado.subpartida_10_digitos,
         certeza: ultimoResultado.semaforo_certeza,
@@ -914,7 +1107,8 @@
           tributos: ultimoResultado.liquidacion_tributaria,
           regimen: ultimoResultado.regimen_importacion_resumen,
           requisitos_puerto: ultimoResultado.matriz_requisitos_importacion
-        }
+        },
+        descripcion_minima_casilla91: document.getElementById("resDescMinima").textContent || ""
       };
       const r = await fetch(`${API_URL}/historial`, {
         method: "POST",
@@ -922,46 +1116,151 @@
         body: JSON.stringify(payload)
       });
       if (r.ok) {
-        alert("✅ Clasificación guardada en tu Base Histórica.");
+        alert("✅ Diagnóstico consolidado/actualizado en la Base Maestra (sin duplicar versiones anteriores).");
         cargarHistorial();
       } else alert("No se pudo guardar en el historial.");
     });
 
-    async function cargarHistorial() {
+    // --- BUSCADOR Y VISOR COMPLETO DE DIAGNÓSTICOS EN HISTORIAL ---
+    async function cargarHistorial(queryServidor = "") {
       const cont = document.getElementById("tablaHistorial");
       try {
-        const r = await fetch(`${API_URL}/historial`);
-        const filas = await r.json();
-        if (!filas.length) {
-          cont.innerHTML = "<p class='text-slate-400'>Aún no has guardado clasificaciones aprobadas.</p>";
-          return;
-        }
-        cont.innerHTML = `
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="border-b bg-slate-50 text-xs uppercase text-slate-500">
-                <th class="p-2">Fecha</th>
-                <th class="p-2">Cliente / NIT</th>
-                <th class="p-2">Mercancía</th>
-                <th class="p-2">Subpartida DIAN</th>
-                <th class="p-2">Certeza</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filas.map(f => `
-                <tr class="border-b hover:bg-slate-50">
-                  <td class="p-2 text-xs">${new Date(f.fecha_registro).toLocaleDateString()}</td>
-                  <td class="p-2 font-medium">${f.cliente_nit || "-"}</td>
-                  <td class="p-2">${f.nombre_mercancia}</td>
-                  <td class="p-2 font-mono font-bold text-blue-800">${f.subpartida_10_digitos}</td>
-                  <td class="p-2 text-xs font-bold">${f.certeza}</td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>`;
+        const url = queryServidor ? `${API_URL}/historial?q=${encodeURIComponent(queryServidor)}` : `${API_URL}/historial`;
+        const r = await fetch(url);
+        cacheHistorial = await r.json();
+        renderizarTablaHistorial(cacheHistorial);
       } catch (e) {
-        cont.innerHTML = "<p class='text-red-600 font-semibold'>No se pudo conectar con Render. Verifica que API_URL tenga tu dirección exacta de Render.</p>";
+        cont.innerHTML = "<p class='text-red-600 font-semibold'>No se pudo conectar con Render.</p>";
       }
+    }
+
+    function buscarHistorialServidor() {
+      const q = document.getElementById("buscadorHistorial").value.trim();
+      cargarHistorial(q);
+    }
+
+    function filtrarHistorialLocal() {
+      const q = document.getElementById("buscadorHistorial").value.trim().toLowerCase();
+      if (!q) {
+        renderizarTablaHistorial(cacheHistorial);
+        return;
+      }
+      const qSinPuntos = q.replace(/\./g, "");
+      const filtradas = cacheHistorial.filter(f => {
+        const sub = (f.subpartida_10_digitos || "").toLowerCase();
+        const subPlano = sub.replace(/\./g, "");
+        const fac = (f.numero_factura || "").toLowerCase();
+        const cli = (f.cliente_nit || "").toLowerCase();
+        const mer = (f.nombre_mercancia || "").toLowerCase();
+        return sub.includes(q) || subPlano.includes(qSinPuntos) || fac.includes(q) || cli.includes(q) || mer.includes(q);
+      });
+      renderizarTablaHistorial(filtradas);
+    }
+
+    function renderizarTablaHistorial(filas) {
+      const cont = document.getElementById("tablaHistorial");
+      const lblCont = document.getElementById("contadorHistorial");
+
+      if (!filas || !filas.length) {
+        lblCont.textContent = "0 registros encontrados.";
+        cont.innerHTML = "<p class='text-slate-400 py-3'>No hay diagnósticos que coincidan con la búsqueda.</p>";
+        return;
+      }
+
+      lblCont.textContent = `Mostrando ${filas.length} partida(s) consolidada(s) (última verificación vigente por Cliente + Factura + Ítem):`;
+
+      cont.innerHTML = `
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="border-b bg-slate-100 uppercase text-slate-600">
+              <th class="p-2.5">Últ. Revisión</th>
+              <th class="p-2.5">Cliente / Importador</th>
+              <th class="p-2.5">No. Factura</th>
+              <th class="p-2.5">Ítem / Mercancía</th>
+              <th class="p-2.5">Subpartida DIAN</th>
+              <th class="p-2.5">Certeza</th>
+              <th class="p-2.5 text-right">Diagnóstico</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y">
+            ${filas.map((f, i) => {
+              let cBadge = "bg-emerald-100 text-emerald-800";
+              if (f.certeza === "AMARILLO") cBadge = "bg-amber-100 text-amber-800";
+              else if (f.certeza === "ROJO") cBadge = "bg-red-100 text-red-800";
+              return `
+                <tr class="hover:bg-indigo-50/50 cursor-pointer" onclick="verDetalleHistorial(${f.id})">
+                  <td class="p-2.5 whitespace-nowrap text-slate-500">${f.fecha_registro ? new Date(f.fecha_registro).toLocaleDateString() : "-"}</td>
+                  <td class="p-2.5 font-bold text-slate-900">${f.cliente_nit || "-"}</td>
+                  <td class="p-2.5 font-mono font-bold text-indigo-700 whitespace-nowrap">${f.numero_factura || "SIN-FACTURA"}</td>
+                  <td class="p-2.5 text-slate-800">${f.nombre_mercancia || ""}</td>
+                  <td class="p-2.5 font-mono font-extrabold text-blue-900 whitespace-nowrap">${f.subpartida_10_digitos || ""}</td>
+                  <td class="p-2.5"><span class="px-2 py-0.5 rounded font-bold text-[10px] ${cBadge}">${f.certeza || ""}</span></td>
+                  <td class="p-2.5 text-right whitespace-nowrap">
+                    <button type="button" onclick="event.stopPropagation();verDetalleHistorial(${f.id})" class="bg-slate-800 hover:bg-slate-900 text-white font-bold px-2.5 py-1 rounded text-[11px] cursor-pointer">
+                      👁️ Ver Diagnóstico
+                    </button>
+                  </td>
+                </tr>`;
+            }).join("")}
+          </tbody>
+        </table>`;
+    }
+
+    function verDetalleHistorial(idReg) {
+      const f = cacheHistorial.find(x => x.id === idReg);
+      if (!f) return;
+
+      document.getElementById("detHistMeta").textContent = `CLIENTE: ${f.cliente_nit || "-"} · FACTURA: ${f.numero_factura || "SIN-FACTURA"} · ÚLTIMA VERIFICACIÓN: ${f.fecha_registro ? new Date(f.fecha_registro).toLocaleString() : "-"}`;
+      document.getElementById("detHistMercancia").textContent = f.nombre_mercancia || "";
+      document.getElementById("detHistSubpartida").textContent = f.subpartida_10_digitos || "";
+
+      const cSpan = document.getElementById("detHistCerteza");
+      cSpan.textContent = `Certeza ${f.certeza || ""}`;
+      cSpan.className = f.certeza === "VERDE"
+        ? "px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800"
+        : (f.certeza === "AMARILLO" ? "px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800" : "px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-800");
+
+      const liq = f.liquidacion_y_vuce || {};
+      if (liq.tributos) {
+        document.getElementById("detHistTributos").innerHTML = `
+          <div><strong>Gravamen:</strong> ${liq.tributos.gravamen_arancelario || "-"}</div>
+          <div><strong>IVA:</strong> ${liq.tributos.iva || "-"}</div>
+          <div><strong>TLC / Origen:</strong> ${liq.tributos.preferencia_tlc || "-"}</div>`;
+        const reqsLista = (liq.requisitos_puerto || []).map(r => `• [${r.estado}] ${r.nombre_exacto_requisito} (${r.entidad_ante_la_cual_se_tramita})`).join("<br/>");
+        document.getElementById("detHistRequisitos").innerHTML = reqsLista || liq.regimen || "Sin restricciones especiales registradas";
+      } else {
+        document.getElementById("detHistTributos").innerHTML = `
+          <div><strong>Gravamen:</strong> ${liq.gravamen || "-"}</div>
+          <div><strong>IVA:</strong> ${liq.iva || "-"}</div>`;
+        document.getElementById("detHistRequisitos").innerHTML = liq.requisitos || "Verificar VUCE";
+      }
+
+      document.getElementById("detHistSustento").textContent = f.sustento_rgi || "Sin sustento adicional registrado.";
+
+      const perf = f.perfil_merceologico || {};
+      const perfLineas = Object.entries(perf).map(([k, v]) => `<div><strong>${k.replace(/_/g, " ").toUpperCase()}:</strong> ${v}</div>`).join("");
+      document.getElementById("detHistPerfil").innerHTML = perfLineas || "N/A";
+
+      const c91 = f.descripcion_minima_casilla91 || "";
+      const box91 = document.getElementById("detHistCasilla91Box");
+      if (c91) {
+        box91.classList.remove("hidden");
+        document.getElementById("detHistCasilla91").textContent = c91;
+      } else {
+        box91.classList.add("hidden");
+      }
+
+      const btnDel = document.getElementById("btnEliminarRegistroDetalle");
+      btnDel.onclick = async () => {
+        if (!confirm(`¿Seguro que deseas eliminar "${f.nombre_mercancia}" (Factura ${f.numero_factura}) de la base histórica?`)) return;
+        const r = await fetch(`${API_URL}/historial/${f.id}`, { method: "DELETE" });
+        if (r.ok) {
+          document.getElementById("modalDetalleHistorial").classList.add("hidden");
+          cargarHistorial();
+        } else alert("No se pudo eliminar el registro.");
+      };
+
+      document.getElementById("modalDetalleHistorial").classList.remove("hidden");
     }
 
     function copiarDescripcionMinima() {
@@ -970,15 +1269,10 @@
       alert("Descripción mínima copiada al portapapeles.");
     }
 
-    // --- MEJORA 5: FUNCIONES DEL VALIDADOR DE CASILLA 91 (RES. 057 DE 2015) ---
-    let idxCasilla91Actual = -1; // -1 = Modo 1 Individual, >=0 = fila de Factura Modo 2
-
+    // --- MEJORA 5: VALIDADOR CASILLA 91 ---
     function abrirModalCasilla91(idx) {
       idxCasilla91Actual = idx;
-      let cod = "";
-      let textoActual = "";
-      let prod = "";
-
+      let cod = "", textoActual = "", prod = "";
       if (idx === -1) {
         if (!ultimoResultado) return;
         cod = ultimoResultado.subpartida_10_digitos || "";
@@ -991,7 +1285,6 @@
         textoActual = it.descripcion_minima_res057 || "";
         prod = `Ítem #${it.item_nro}: ${it.producto_factura}`;
       }
-
       document.getElementById("c91Subtitulo").textContent = `${prod} · Subpartida DIAN: ${cod}`;
       document.getElementById("c91SubpartidaInput").value = cod;
       document.getElementById("c91BorradorInput").value = textoActual;
@@ -1010,7 +1303,6 @@
         alert("Ingresa la subpartida y el borrador de texto a auditar.");
         return;
       }
-
       const btn = document.getElementById("btnEjecutarC91");
       btn.disabled = true;
       btn.textContent = "⏳ Auditando contra Resolución 057 de 2015...";
@@ -1035,9 +1327,7 @@
         const d = await r.json();
         if (!r.ok) throw new Error(d.detail || "Error al validar Casilla 91");
 
-        const box = document.getElementById("c91ResultadoBox");
-        box.classList.remove("hidden");
-
+        document.getElementById("c91ResultadoBox").classList.remove("hidden");
         const badge = document.getElementById("c91EstadoBadge");
         badge.textContent = `${d.estado_casilla_91} (${d.puntaje_cumplimiento || 0}% cumplimiento)`;
         if ((d.estado_casilla_91 || "").includes("APROBADA")) {
@@ -1048,13 +1338,12 @@
           badge.className = "px-3 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-900";
         }
 
-        const listaAtr = (d.checklist_atributos_res057 || []).map(a => {
+        document.getElementById("c91Checklist").innerHTML = (d.checklist_atributos_res057 || []).map(a => {
           let ico = "✅";
           if ((a.estado || "").includes("FALTANTE")) ico = "❌";
           else if ((a.estado || "").includes("INCOMPLETO")) ico = "⚠️";
           return `<li class="py-1 border-b border-slate-100">${ico} <strong>${a.atributo}:</strong> <span class="font-semibold">${a.estado}</span> — ${a.detalle || ""}</li>`;
         }).join("");
-        document.getElementById("c91Checklist").innerHTML = listaAtr;
 
         const alertas = d.alertas_sancion_o_aprehension || [];
         const bAl = document.getElementById("c91AlertasBox");
@@ -1087,105 +1376,7 @@
       cerrarModalCasilla91();
     }
 
-    verificarServidor();
-  </script>
-
-  <!-- MODAL MEJORA 5: VALIDADOR ESTRICTO DE CASILLA 91 (RESOLUCIÓN 057 DE 2015) -->
-  <div id="modalCasilla91" class="hidden fixed inset-0 bg-slate-900/75 z-50 flex items-center justify-center p-4 no-print">
-    <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto border-2 border-blue-900 p-6 space-y-4">
-      <div class="flex justify-between items-start border-b pb-3">
-        <div>
-          <span class="text-[11px] font-bold uppercase tracking-wider text-blue-800">Blindaje Anti-Aprehensión · Casilla 91 Declaración de Importación (Form. 500)</span>
-          <h3 class="text-lg font-extrabold text-slate-900">🛡️ Validador de Descripciones Mínimas (Resolución 057 de 2015)</h3>
-          <p id="c91Subtitulo" class="text-xs text-slate-600 mt-0.5"></p>
-        </div>
-        <button type="button" onclick="cerrarModalCasilla91()" class="text-slate-400 hover:text-slate-800 font-bold text-lg cursor-pointer">✕</button>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Subpartida DIAN (10 dígitos)</label>
-          <input type="text" id="c91SubpartidaInput" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono" />
-        </div>
-        <div class="sm:col-span-2">
-          <label class="block text-xs font-bold text-slate-700 mb-1">Borrador actual de Casilla 91 (puedes editarlo y re-validar)</label>
-          <textarea id="c91BorradorInput" rows="3" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono"></textarea>
-        </div>
-      </div>
-
-      <button type="button" id="btnEjecutarC91" onclick="ejecutarAuditoriaCasilla91()"
-        class="w-full bg-blue-800 hover:bg-blue-900 text-white text-xs font-bold py-2.5 px-4 rounded-lg shadow cursor-pointer">
-        🛡️ Auditar Atributos Obligatorios (Res. 057/2015)
-      </button>
-
-      <div id="c91ResultadoBox" class="hidden space-y-3 pt-2 border-t">
-        <div class="flex justify-between items-center">
-          <span class="text-xs font-bold uppercase text-slate-500">Dictamen de Cumplimiento Casilla 91:</span>
-          <span id="c91EstadoBadge"></span>
-        </div>
-
-        <div id="c91AlertasBox" class="hidden bg-red-50 border-l-4 border-red-600 p-3 rounded-r-lg text-xs text-red-900">
-          <strong>🚨 Riesgos de Aprehensión / Sanción Detectados:</strong>
-          <ul id="c91AlertasLista" class="list-disc list-inside mt-1 space-y-0.5"></ul>
-        </div>
-
-        <div class="bg-slate-50 border rounded-lg p-3">
-          <strong class="text-xs text-slate-800 block mb-1">📋 Checklist Atributo por Atributo (Res. 057 de 2015):</strong>
-          <ul id="c91Checklist" class="text-xs text-slate-700 space-y-0.5"></ul>
-        </div>
-
-        <div class="bg-emerald-50 border border-emerald-300 rounded-xl p-3 space-y-2">
-          <label class="block text-xs font-bold text-emerald-950">✅ Texto Oficial Estructurado en MAYÚSCULAS para MUISCA / SYGA (completa cualquier campo entre [CORCHETES] antes de aplicar):</label>
-          <textarea id="c91TextoBlindado" rows="4" class="w-full border border-emerald-400 rounded-lg p-2.5 text-xs font-mono bg-white text-slate-900"></textarea>
-          <button type="button" onclick="aplicarTextoBlindadoCasilla91()"
-            class="w-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold py-2 px-4 rounded-lg shadow cursor-pointer">
-            💾 Aplicar a la Sábana y Copiar para Declaración MUISCA
-          </button>
-        </div>
-      </div>
-    </div>
-  </div>
-  <!-- MODAL MEJORA 6: REPOSITORIO Y CARGADOR DE RESOLUCIONES OFICIALES DIAN -->
-  <div id="modalResoluciones" class="hidden fixed inset-0 bg-slate-900/75 z-50 flex items-center justify-center p-4 no-print">
-    <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto border-2 border-indigo-900 p-6 space-y-5">
-      <div class="flex justify-between items-start border-b pb-3">
-        <div>
-          <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-700">Precedentes Jurídicos Vinculantes · Subdirección Técnica Aduanera</span>
-          <h3 class="text-lg font-extrabold text-slate-900">📜 Repositorio de Resoluciones de Clasificación Arancelaria DIAN</h3>
-          <p class="text-xs text-slate-600">Sube cualquier Resolución oficial de la DIAN en PDF y el motor la indexará automáticamente por Capítulo y Subpartida.</p>
-        </div>
-        <button type="button" onclick="document.getElementById('modalResoluciones').classList.add('hidden')" class="text-slate-400 hover:text-slate-800 font-bold text-lg cursor-pointer">✕</button>
-      </div>
-
-      <!-- Subida automática por PDF -->
-      <div class="bg-indigo-50 border-2 border-dashed border-indigo-300 rounded-xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-        <div>
-          <strong class="text-xs text-indigo-950 block">📥 Importar PDF(s) de Resoluciones Oficiales DIAN con IA</strong>
-          <span class="text-[11px] text-indigo-800">Extrae número, fecha, mercancía, subpartida de 10 dígitos y criterio RGI automáticamente.</span>
-        </div>
-        <label class="cursor-pointer bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow shrink-0">
-          + Subir PDF de Resolución DIAN
-          <input type="file" id="inputPdfResolucion" multiple accept=".pdf" class="hidden" onchange="subirPdfResolucionDIAN(event)" />
-        </label>
-      </div>
-      <div id="estadoCargaResolucion" class="hidden p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 font-semibold">
-        ⏳ Leyendo Resolución DIAN, extrayendo criterio RGI y guardando en Supabase...
-      </div>
-
-      <!-- Listado de resoluciones activas en Supabase -->
-      <div>
-        <div class="flex justify-between items-center mb-2">
-          <h4 class="text-xs font-bold uppercase text-slate-600">Precedentes Vinculantes Activos en tu Supabase</h4>
-          <button type="button" onclick="cargarListaResoluciones()" class="text-xs text-indigo-700 font-semibold hover:underline cursor-pointer">Actualizar</button>
-        </div>
-        <div id="contenedorTablaResoluciones" class="border rounded-xl overflow-x-auto text-xs max-h-80 overflow-y-auto">
-          Cargando precedentes...
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <script>
+    // --- MEJORA 6: RESOLUCIONES DIAN ---
     function abrirModalResoluciones() {
       document.getElementById("modalResoluciones").classList.remove("hidden");
       cargarListaResoluciones();
@@ -1248,6 +1439,8 @@
         loader.classList.add("hidden");
       }
     }
+
+    verificarServidor();
   </script>
 </body>
 </html>
