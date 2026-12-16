@@ -16,7 +16,7 @@ from typing import List
 from google import genai
 from google.genai import types
 
-app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.5")
+app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.7")
 
 app.add_middleware(
     CORSMiddleware,
@@ -240,7 +240,7 @@ def limpiar_temporales(rutas_temp, archivos_remotos):
 def estado_servidor():
     return {
         "estado": "activo",
-        "version": "3.5-completo-6-mejoras-cextac",
+        "version": "3.7-completo-bl-casilla91-historial-cextac",
         "modelo_primario": GEMINI_MODEL,
         "respaldo_groq_activo": bool(GROQ_API_KEY),
         "variables_ok": bool(SUPABASE_URL and SUPABASE_KEY and (GEMINI_API_KEY or GROQ_API_KEY))
@@ -381,7 +381,7 @@ async def clasificar_mercancia(
                     resoluciones_db = r_res.json()
 
             r_hist = await http.get(
-                f"{SUPABASE_URL}/rest/v1/historial_agencia?select=cliente_nit,nombre_mercancia,subpartida_10_digitos&order=fecha_registro.desc&limit=30",
+                f"{SUPABASE_URL}/rest/v1/historial_agencia?select=cliente_nit,numero_factura,nombre_mercancia,subpartida_10_digitos&order=fecha_registro.desc&limit=30",
                 headers=sb_headers()
             )
             if r_hist.status_code == 200:
@@ -397,7 +397,7 @@ async def clasificar_mercancia(
         NOTAS LEGALES: {json.dumps(notas_db, ensure_ascii=False)}
         RESOLUCIONES VINCULANTES DIAN / HISTORIAL AGENCIA: {json.dumps(resoluciones_db, ensure_ascii=False)} / {json.dumps(historial_db, ensure_ascii=False)}
 
-        Si la certeza NO es VERDE (es AMARILLO o ROJO), debes indicar explícitamente en 'documentos_sugeridos_para_certeza' qué documento técnico exacto o fotografía pedirle al proveedor/importador (aunque no haya inspección previa) para llevar la clasificación al 100% de certeza.
+        Si la certeza NO es VERDE (es AMARILLO o ROJO), debes indicar explícitamente en 'documentos_sugeridos_para_certeza' qué documento técnico exacto o fotografía pedirle al proveedor/importador (aunque no haya inspección previa) para resolver la clasificación.
 
         Devuelve EXCLUSIVAMENTE un objeto JSON válido:
         {{
@@ -472,7 +472,7 @@ async def clasificar_mercancia(
 
 
 # =====================================================================
-# MODO 2: CLASIFICACIÓN MASIVA DE FACTURA Y PACKING LIST MULTI-ÍTEM
+# MODO 2: CLASIFICACIÓN MASIVA DE FACTURA / PROFORMA + DESCRIPCIÓN BL
 # =====================================================================
 @app.post("/clasificar-factura")
 async def clasificar_factura_multi_item(
@@ -493,7 +493,7 @@ async def clasificar_factura_multi_item(
 
         prompt_extraccion = f"""
         Eres un Auditor Jefe de Arancel y Valoración de una Agencia de Aduanas Nivel 1 en Colombia (DIAN).
-        Analiza íntegramente las Facturas Comerciales, Packing Lists y documentos adjuntos ({", ".join(nombres_archivos) if nombres_archivos else "texto suministrado"}).
+        Analiza íntegramente las Facturas Comerciales, Proformas, Packing Lists y documentos adjuntos ({", ".join(nombres_archivos) if nombres_archivos else "texto suministrado"}).
 
         CONTEXTO SUMINISTRADO POR EL CLASIFICADOR DE LA AGENCIA:
         - Destino / Uso o notas de la operación: {descripcion} | {contexto_clasificador}
@@ -501,8 +501,8 @@ async def clasificar_factura_multi_item(
         - País de origen: {pais_origen} | Condición: {estado_mercancia}
 
         TAREAS OBLIGATORIAS EN FASE 1:
-        1. Extrae ABSOLUTAMENTE TODAS LAS LÍNEAS / ÍTEMS de la Factura Comercial (sin omitir ninguna).
-        2. Cruza Factura vs. Packing List: detecta discrepancias en bultos, pesos netos/brutos por ítem, valores o unidades.
+        1. Extrae ABSOLUTAMENTE TODAS LAS LÍNEAS / ÍTEMS de la Factura o Proforma (sin omitir ninguna).
+        2. Cruza Factura vs. Packing List (si se adjuntó): detecta discrepancias en bultos, pesos netos/brutos por ítem, valores o unidades.
         3. Evalúa RGI 2a (artículo desmontado) y Capítulo 98 (CKD ensambladoras autorizadas).
         4. Aplica Notas de Exclusión de Partes (Nota 2 Sección XV, Nota 2 Sección XVI y Nota 2 Sección XVII).
         5. Para cada ítem indica hasta 3 partidas de 4 dígitos candidatas (ej. '87.14', '73.20', '85.37').
@@ -574,7 +574,7 @@ async def clasificar_factura_multi_item(
         prompt_clasificacion_items = f"""
         Actúa como Comité Técnico de Clasificación y Cumplimiento Aduanero DIAN (Colombia - Decreto 1881 de 2021, Circular 004 de 2024 MinCIT/VUCE y Ley 2586 de 2026).
 
-        AUDITORÍA FASE 1 DE LA FACTURA: {json.dumps(fase1, ensure_ascii=False)}
+        AUDITORÍA FASE 1 DE LA FACTURA / PROFORMA: {json.dumps(fase1, ensure_ascii=False)}
         CONTEXTO DEL USUARIO: Destino: {descripcion} | {contexto_clasificador} | Origen: {pais_origen} | Estado: {estado_mercancia}
         NOTAS LEGALES EN SUPABASE: {json.dumps(notas_db, ensure_ascii=False)}
         RESOLUCIONES Y DOCTRINA VINCULANTE DIAN EN SUPABASE: {json.dumps(resoluciones_db, ensure_ascii=False)}
@@ -582,17 +582,16 @@ async def clasificar_factura_multi_item(
         REQUISITOS DE IMPORTACIÓN / VUCE EN SUPABASE: {json.dumps(requisitos_db, ensure_ascii=False)}
 
         INSTRUCCIONES OBLIGATORIAS:
-        1. Devuelve el 100% de los ítems de la factura en 'items_clasificados', en el mismo orden.
+        1. Devuelve el 100% de los ítems de la factura/proforma en 'items_clasificados', en el mismo orden.
         2. Si un ítem agrupa mercancías de distintas partidas (ej. "Electrical components" con faro, switch, convertidor, cable, instrumento), pon 'requiere_desglose_factura': true, 'semaforo_certeza': 'ROJO', y lista en 'subpartidas_desglose_obligatorio' los códigos de 10 dígitos de cada subcomponente.
         3. Si es envase/embalaje normal de transporte facturado aparte (ej. "wooden box"), pon 'tratamiento_rgi5b_embalaje': true, aplica RGI 5b (prorrateo en valor en aduana) y exige sello NIMF-15 (ICA).
         4. Para CADA ítem que quede en AMARILLO o ROJO (incluso si NO hay inspección previa ni fotografías), llena obligatoriamente:
            - 'documentos_sugeridos_subsanacion': lista exacta de documentos que el clasificador puede pedirle al proveedor/importador para aclarar la subpartida sin abrir la carga.
            - 'preguntas_tecnicas_subsanacion': 1 o 2 preguntas concretas que el analista puede responder por escrito para definir el código definitivo.
-
-      5. Redacta en 'resumen_operacion' la DESCRIPCIÓN GENERAL PARA EL BILL OF LADING (BL / Casilla "Description of Packages and Goods"):
-           - Prohibido usar frases genéricas prohibidas por aduanas/navieras como solo "SPARE PARTS" o "GENERAL CARGO", y prohibido poner "COMPLETE VEHICLE / CKD" si se nacionalizará como partes sueltas sin resolución CKD.
-           - Agrupa de forma concisa pero específica las familias reales de mercancías de la factura/proforma, referencia el número de factura si existe, indica los principales códigos HS a 6 dígitos derivados de los ítems clasificados, y menciona embalaje de madera (ISPM-15 / NIMF-15) o baterías/IMO cuando aplique.
-           - Entrega versión en ESPAÑOL (para HBL / transmisión MUISCA DIAN en Colombia) y versión en INGLÉS (para instrucción de Draft BL al Shipper/Forwarder en origen), ambas en MAYÚSCULAS.
+        5. Redacta en 'resumen_operacion' la DESCRIPCIÓN GENERAL PARA EL BILL OF LADING (BL / Casilla "Description of Packages and Goods"):
+           - Evita frases genéricas objetadas por navieras y aduanas como solo "SPARE PARTS", "AUTO PARTS" o "GENERAL CARGO", y evita poner "COMPLETE VEHICLE / CKD" si se nacionalizará como partes sueltas sin habilitación CKD.
+           - Agrupa de forma concisa pero específica las familias reales de mercancías de la factura/proforma, referencia el número de factura/proforma si existe, incluye los principales códigos HS a 6 dígitos derivados de los ítems clasificados (excluyendo embalajes RGI 5b), y menciona embalaje de madera tratada (NIMF-15 / ISPM-15) o carga IMO/baterías cuando aplique.
+           - Entrega versión en ESPAÑOL (para HBL / transmisión MUISCA DIAN Formulario 1166 en Colombia) y versión en INGLÉS (para instrucción de Draft BL al Shipper/Forwarder en origen), ambas en MAYÚSCULAS.
 
         Devuelve EXCLUSIVAMENTE un objeto JSON válido (NO una lista):
         {{
@@ -603,10 +602,10 @@ async def clasificar_factura_multi_item(
             "pais_origen": "{pais_origen}",
             "moneda_y_total": "...",
             "total_items_factura": 11,
-            "descripcion_general_bl_espanol": "PARTES Y COMPONENTES NUEVOS PARA... (DETALLE CONCISO DE FAMILIAS)... HS CODES: XXXX.XX, YYYY.YY",
-            "descripcion_general_bl_ingles": "NEW PARTS AND COMPONENTS FOR... (CONCISE FAMILY SUMMARY)... HS CODES: XXXXXX, YYYYYY",
+            "descripcion_general_bl_espanol": "PARTES Y COMPONENTES NUEVOS PARA... (FAMILIAS PRINCIPALES)... SEGUN FACTURA ... HS CODES: XXXX.XX, YYYY.YY",
+            "descripcion_general_bl_ingles": "NEW PARTS AND COMPONENTS FOR... (MAIN FAMILIES)... AS PER INVOICE ... HS CODES: XXXXXX, YYYYYY",
             "hs_codes_6_digitos_bl": ["8714.10", "8537.10", "7320.10"],
-            "notas_instruccion_bl": "Bultos, peso bruto, mención NIMF-15/ISPM-15 o precaución para que el BL no contradiga la declaración aduanera",
+            "notas_instruccion_bl": "Verificar coincidencia de bultos y peso bruto con Packing List; incluir sello NIMF-15/ISPM-15 si hay madera y evitar declarar CKD si no es ensambladora habilitada.",
             "dictamen_rgi2a_y_cap98_ckd": "...",
             "inconsistencias_factura_vs_packing": ["..."],
             "recomendaciones_operativas_puerto": ["..."]
@@ -779,6 +778,10 @@ async def subsanar_item_individual(
         - Catálogo Subpartidas Vigentes: {json.dumps(subpartidas_db, ensure_ascii=False)}
         - Requisitos VUCE: {json.dumps(requisitos_db, ensure_ascii=False)}
 
+        REGLAS DE DECISIÓN:
+        - Si el usuario ingresó una subpartida sugerida, realiza juicio comparativo riguroso por RGI 1, Notas Legales y RGI 6 entre el código anterior y el sugerido (no aceptes códigos que violen Notas de Exclusión ni códigos inexistentes en Supabase).
+        - Si el ítem era un conjunto heterogéneo y el usuario aportó o pidió desglose en sus componentes, puedes devolver múltiples filas en 'items_resultantes' (ej. item_nro "6.1", "6.2"...).
+
         Devuelve EXCLUSIVAMENTE un objeto JSON válido:
         {{
           "resumen_subsanacion": "Síntesis ejecutiva de lo resuelto o del juicio comparativo entre subpartidas",
@@ -858,7 +861,6 @@ def preparar_fila_historial(datos: RegistroHistorial) -> dict:
     cli = re.sub(r"\s*\(FACT\.\s*[^)]+\)", "", cli).strip() or "CLIENTE GENERAL"
     fac = (datos.numero_factura or "SIN-FACTURA").strip().upper() or "SIN-FACTURA"
     nom = (datos.nombre_mercancia or "MERCANCIA").strip()
-    # Si es ítem de factura ("Ítem 1: Rear axle"), usar el número/nombre base como llave estable
     clave = re.sub(r"\s+", " ", nom.upper()).strip()[:180]
     return {
         "cliente_nit": cli,
@@ -910,7 +912,10 @@ async def guardar_historial_lote(registros: List[RegistroHistorial]):
         )
         if r.status_code not in (200, 201):
             return JSONResponse(status_code=400, content={"detail": f"Error Supabase Lote: {r.text}"})
-        return {"mensaje": f"Se consolidaron/actualizaron {len(payload)} partidas de la factura (sin duplicar versiones anteriores).", "cantidad": len(payload)}
+        return {
+            "mensaje": f"Se consolidaron/actualizaron {len(payload)} partidas de la factura (sin duplicar versiones anteriores).",
+            "cantidad": len(payload)
+        }
 
 
 @app.get("/historial")
