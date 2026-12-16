@@ -126,11 +126,11 @@
             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-600 outline-none" />
         </div>
 
-        <div class="bg-slate-50 border-2 border-dashed border-slate-300 rounded-xl p-4">
+        <div id="zonaDropPrincipal" class="bg-slate-50 border-2 border-dashed border-slate-300 rounded-xl p-4 transition-colors duration-150">
           <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
             <div>
               <label class="block text-sm font-bold text-slate-800">📎 Documentos Soporte (Factura Comercial, Packing List, Fichas, Fotos)</label>
-              <p class="text-xs text-slate-500">En Modo 2 sube la Factura Comercial + Packing List para auditar y clasificar cada línea.</p>
+              <p class="text-xs text-slate-500">🖱️ <strong>Arrastra y suelta aquí tus PDFs o fotos</strong>, o usa el botón de la derecha.</p>
             </div>
             <label class="cursor-pointer bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow shrink-0">
               + Agregar Documentos / Fotos
@@ -441,7 +441,7 @@
           class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-600 outline-none"></textarea>
       </div>
 
-      <div class="bg-slate-50 border-2 border-dashed border-slate-300 rounded-xl p-3.5">
+      <div id="zonaDropModal" class="bg-slate-50 border-2 border-dashed border-slate-300 rounded-xl p-3.5">
         <div class="flex justify-between items-center gap-2">
           <div>
             <strong class="text-xs text-slate-800 block">📎 Vía 3 (Opcional): Subir Ficha Técnica, Plano, Carta o Foto de este Ítem</strong>
@@ -607,13 +607,71 @@
       }
     }
 
-    document.getElementById("selectorArchivos").addEventListener("change", (e) => {
-      for (const f of e.target.files) {
-        if (!colaArchivos.some(x => x.name === f.name && x.size === f.size)) colaArchivos.push(f);
+  function esArchivoValido(f) {
+      const nombre = (f.name || "").toLowerCase();
+      const tipo = (f.type || "").toLowerCase();
+      return tipo === "application/pdf" || nombre.endsWith(".pdf") || tipo.startsWith("image/");
+    }
+
+    function agregarArchivosACola(listaFiles, colaDestino, funcionRender) {
+      let rechazados = 0;
+      for (const f of listaFiles) {
+        if (!esArchivoValido(f)) {
+          rechazados++;
+          continue;
+        }
+        if (!colaDestino.some(x => x.name === f.name && x.size === f.size)) {
+          colaDestino.push(f);
+        }
       }
-      e.target.value = "";
-      renderizarArchivos();
+      funcionRender();
+      if (rechazados > 0) {
+        alert(`Se omitieron ${rechazados} archivo(s) no compatibles. Solo se admiten PDFs e imágenes (JPG, PNG, WEBP).`);
+      }
+    }
+
+    function activarDragAndDrop(idZona, colaDestino, funcionRender) {
+      const zona = document.getElementById(idZona);
+      if (!zona) return;
+
+      ["dragenter", "dragover"].forEach(evt => {
+        zona.addEventListener(evt, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          zona.classList.remove("bg-slate-50", "border-slate-300");
+          zona.classList.add("bg-indigo-50", "border-indigo-500", "ring-2", "ring-indigo-300");
+        });
+      });
+
+      ["dragleave", "dragend", "drop"].forEach(evt => {
+        zona.addEventListener(evt, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          zona.classList.remove("bg-indigo-50", "border-indigo-500", "ring-2", "ring-indigo-300");
+          zona.classList.add("bg-slate-50", "border-slate-300");
+        });
+      });
+
+      zona.addEventListener("drop", (e) => {
+        const archivosSoltados = e.dataTransfer?.files;
+        if (archivosSoltados && archivosSoltados.length > 0) {
+          agregarArchivosACola(archivosSoltados, colaDestino, funcionRender);
+        }
+      });
+    }
+
+    // Evitar que el navegador abra el PDF en otra pestaña si se suelta por error un milímetro afuera del recuadro
+    ["dragover", "drop"].forEach(evt => {
+      window.addEventListener(evt, (e) => e.preventDefault());
     });
+
+    document.getElementById("selectorArchivos").addEventListener("change", (e) => {
+      agregarArchivosACola(e.target.files, colaArchivos, renderizarArchivos);
+      e.target.value = "";
+    });
+
+    activarDragAndDrop("zonaDropPrincipal", colaArchivos, renderizarArchivos);
+    activarDragAndDrop("zonaDropModal", colaArchivosModal, renderizarArchivosModal);
 
     function renderizarArchivos() {
       const ul = document.getElementById("listaArchivos");
