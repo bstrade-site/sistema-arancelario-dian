@@ -589,6 +589,11 @@ async def clasificar_factura_multi_item(
            - 'documentos_sugeridos_subsanacion': lista exacta de documentos que el clasificador puede pedirle al proveedor/importador para aclarar la subpartida sin abrir la carga.
            - 'preguntas_tecnicas_subsanacion': 1 o 2 preguntas concretas que el analista puede responder por escrito para definir el código definitivo.
 
+      5. Redacta en 'resumen_operacion' la DESCRIPCIÓN GENERAL PARA EL BILL OF LADING (BL / Casilla "Description of Packages and Goods"):
+           - Prohibido usar frases genéricas prohibidas por aduanas/navieras como solo "SPARE PARTS" o "GENERAL CARGO", y prohibido poner "COMPLETE VEHICLE / CKD" si se nacionalizará como partes sueltas sin resolución CKD.
+           - Agrupa de forma concisa pero específica las familias reales de mercancías de la factura/proforma, referencia el número de factura si existe, indica los principales códigos HS a 6 dígitos derivados de los ítems clasificados, y menciona embalaje de madera (ISPM-15 / NIMF-15) o baterías/IMO cuando aplique.
+           - Entrega versión en ESPAÑOL (para HBL / transmisión MUISCA DIAN en Colombia) y versión en INGLÉS (para instrucción de Draft BL al Shipper/Forwarder en origen), ambas en MAYÚSCULAS.
+
         Devuelve EXCLUSIVAMENTE un objeto JSON válido (NO una lista):
         {{
           "resumen_operacion": {{
@@ -598,6 +603,10 @@ async def clasificar_factura_multi_item(
             "pais_origen": "{pais_origen}",
             "moneda_y_total": "...",
             "total_items_factura": 11,
+            "descripcion_general_bl_espanol": "PARTES Y COMPONENTES NUEVOS PARA... (DETALLE CONCISO DE FAMILIAS)... HS CODES: XXXX.XX, YYYY.YY",
+            "descripcion_general_bl_ingles": "NEW PARTS AND COMPONENTS FOR... (CONCISE FAMILY SUMMARY)... HS CODES: XXXXXX, YYYYYY",
+            "hs_codes_6_digitos_bl": ["8714.10", "8537.10", "7320.10"],
+            "notas_instruccion_bl": "Bultos, peso bruto, mención NIMF-15/ISPM-15 o precaución para que el BL no contradiga la declaración aduanera",
             "dictamen_rgi2a_y_cap98_ckd": "...",
             "inconsistencias_factura_vs_packing": ["..."],
             "recomendaciones_operativas_puerto": ["..."]
