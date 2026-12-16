@@ -177,6 +177,39 @@
         </div>
       </div>
 
+<!-- Tarjeta de Descripción General para el Bill of Lading (BL) -->
+   <div class="bg-slate-900 text-white rounded-xl p-4 shadow-sm space-y-3 border border-slate-700">
+     <div class="flex flex-col sm:flex-row justify-between sm:items-center gap-2 border-b border-slate-700 pb-2">
+       <div>
+         <h3 class="text-sm font-bold text-emerald-400">🚢 Descripción General Sugerida para el Bill of Lading (Draft BL / Manifiesto DIAN MUISCA)</h3>
+         <p id="facNotasBL" class="text-[11px] text-slate-300 mt-0.5"></p>
+       </div>
+       <span id="facHsCodesBL" class="text-xs font-mono bg-slate-800 border border-slate-600 text-amber-300 px-2.5 py-1 rounded-lg shrink-0"></span>
+     </div>
+
+     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+       <div class="bg-slate-800/90 border border-slate-700 rounded-lg p-3 space-y-1.5">
+         <div class="flex justify-between items-center">
+           <strong class="text-emerald-300 uppercase tracking-wide text-[11px]">🇨🇴 Español (HBL / Transmisión MUISCA 1166)</strong>
+           <button type="button" onclick="copiarTextoBL('facBLEspanol')" class="no-print bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-2.5 py-1 rounded text-[11px] cursor-pointer">
+             📋 Copiar Español
+           </button>
+         </div>
+         <p id="facBLEspanol" class="font-mono text-slate-100 leading-relaxed select-all"></p>
+       </div>
+
+       <div class="bg-slate-800/90 border border-slate-700 rounded-lg p-3 space-y-1.5">
+         <div class="flex justify-between items-center">
+           <strong class="text-sky-300 uppercase tracking-wide text-[11px]">🌐 Inglés (Instrucción Shipper / Master Draft BL)</strong>
+           <button type="button" onclick="copiarTextoBL('facBLIngles')" class="no-print bg-sky-600 hover:bg-sky-500 text-white font-bold px-2.5 py-1 rounded text-[11px] cursor-pointer">
+             📋 Copiar Inglés
+           </button>
+         </div>
+         <p id="facBLIngles" class="font-mono text-slate-100 leading-relaxed select-all"></p>
+       </div>
+     </div>
+   </div>
+      
       <div class="bg-indigo-50 border-l-4 border-indigo-600 p-4 rounded-r-lg">
         <h3 class="text-sm font-bold text-indigo-950 mb-1">⚖️ Dictamen Jurídico de Conjunto (RGI 2a Ensamble / Desmontado vs. Capítulo 98 CKD vs. Partes Individuales)</h3>
         <p id="facDictamenConjunto" class="text-sm text-indigo-900"></p>
