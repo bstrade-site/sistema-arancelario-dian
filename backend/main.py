@@ -16,7 +16,7 @@ from typing import List
 from google import genai
 from google.genai import types
 
-app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.7")
+app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.7.1")
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,7 +26,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+RAW_SB_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+if RAW_SB_URL and not RAW_SB_URL.startswith(("http://", "https://")):
+    SUPABASE_URL = "https://" + RAW_SB_URL
+else:
+    SUPABASE_URL = RAW_SB_URL
+
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
@@ -144,8 +149,7 @@ async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
         "Content-Type": "application/json"
     }
 
-    # Construimos la URL concatenando cadenas para evitar que el portapapeles altere el protocolo https://
-    groq_endpoint = "https://" + "api.groq.com/openai/v1/chat/completions"
+    groq_endpoint = "https://" + "[api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)"
 
     secuencia_groq = []
     if imagenes:
@@ -220,32 +224,6 @@ async def generar_con_respaldo(client, partes_gemini, prompt_texto: str, respald
         return await llamar_groq_respaldo(prompt_texto, respaldo_ctx)
 
     raise ultimo_error_gemini or RuntimeError("Ningún proveedor de IA respondió.")
-        for modelo, espera in secuencia_gemini:
-            try:
-                resp = client.models.generate_content(
-                    model=modelo,
-                    contents=partes_gemini + [prompt_texto],
-                    config=types.GenerateContentConfig(
-                        temperature=temperature,
-                        response_mime_type="application/json"
-                    )
-                )
-                if resp and resp.text:
-                    return resp.text, f"Google Gemini ({modelo})"
-            except Exception as e:
-                ultimo_error = e
-                msg = str(e).upper()
-                if "404" in msg or "NOT_FOUND" in msg or "NO LONGER AVAILABLE" in msg:
-                    continue
-                if any(k in msg for k in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "DEADLINE", "500", "502", "504")):
-                    await asyncio.sleep(espera)
-                    continue
-                break
-
-    if GROQ_API_KEY:
-        return await llamar_groq_respaldo(prompt_texto, respaldo_ctx)
-
-    raise ultimo_error or RuntimeError("Ningún proveedor de IA respondió.")
 
 
 def limpiar_temporales(rutas_temp, archivos_remotos):
@@ -267,7 +245,7 @@ def limpiar_temporales(rutas_temp, archivos_remotos):
 def estado_servidor():
     return {
         "estado": "activo",
-        "version": "3.7-completo-bl-casilla91-historial-cextac",
+        "version": "3.7.1-completo-bl-casilla91-historial-cextac",
         "modelo_primario": GEMINI_MODEL,
         "respaldo_groq_activo": bool(GROQ_API_KEY),
         "variables_ok": bool(SUPABASE_URL and SUPABASE_KEY and (GEMINI_API_KEY or GROQ_API_KEY))
