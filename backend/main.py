@@ -144,6 +144,9 @@ async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
         "Content-Type": "application/json"
     }
 
+    # Construimos la URL concatenando cadenas para evitar que el portapapeles altere el protocolo https://
+    groq_endpoint = "https://" + "api.groq.com/openai/v1/chat/completions"
+
     secuencia_groq = []
     if imagenes:
         contenido_vision = [{"type": "text", "text": bloque_completo[:60000]}]
@@ -170,7 +173,7 @@ async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
                     "temperature": 0.0,
                     "response_format": {"type": "json_object"}
                 }
-                r = await http.post("[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)", headers=headers_groq, json=payload)
+                r = await http.post(groq_endpoint, headers=headers_groq, json=payload)
                 if r.status_code == 200:
                     txt = r.json()["choices"][0]["message"]["content"]
                     return txt, f"Groq Cloud ({modelo_g})"
@@ -184,15 +187,39 @@ async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
 
 
 async def generar_con_respaldo(client, partes_gemini, prompt_texto: str, respaldo_ctx: dict, temperature=0.0):
-    ultimo_error = None
+    ultimo_error_gemini = None
     if client and GEMINI_API_KEY:
-        secuencia_gemini = [
-            (GEMINI_MODEL, 2),
-            (GEMINI_MODEL, 4),
-            ("gemini-3.5-flash", 3),
-            ("gemini-2.5-flash", 3),
-            ("gemini-3-flash-preview", 3),
-        ]
+        modelos_candidatos = []
+        for m in [GEMINI_MODEL, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]:
+            if m and m not in modelos_candidatos:
+                modelos_candidatos.append(m)
+
+        for modelo in modelos_candidatos:
+            try:
+                resp = client.models.generate_content(
+                    model=modelo,
+                    contents=partes_gemini + [prompt_texto],
+                    config=types.GenerateContentConfig(
+                        temperature=temperature,
+                        response_mime_type="application/json"
+                    )
+                )
+                if resp and resp.text:
+                    return resp.text, f"Google Gemini ({modelo})"
+            except Exception as e:
+                ultimo_error_gemini = e
+                msg = str(e).upper()
+                if "404" in msg or "NOT_FOUND" in msg or "INVALID_ARGUMENT" in msg or "NO LONGER AVAILABLE" in msg:
+                    continue
+                if any(k in msg for k in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "DEADLINE", "500", "502", "504")):
+                    await asyncio.sleep(2)
+                    continue
+                continue
+
+    if GROQ_API_KEY:
+        return await llamar_groq_respaldo(prompt_texto, respaldo_ctx)
+
+    raise ultimo_error_gemini or RuntimeError("Ningún proveedor de IA respondió.")
         for modelo, espera in secuencia_gemini:
             try:
                 resp = client.models.generate_content(
