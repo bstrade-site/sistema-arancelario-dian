@@ -16,7 +16,7 @@ from typing import List
 from google import genai
 from google.genai import types
 
-app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.7.1")
+app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.7.2")
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,15 +26,24 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-RAW_SB_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
-if RAW_SB_URL and not RAW_SB_URL.startswith(("http://", "https://")):
-    SUPABASE_URL = "https://" + RAW_SB_URL
-else:
-    SUPABASE_URL = RAW_SB_URL
 
+def limpiar_url_entorno(valor: str) -> str:
+    limpio = (valor or "").strip()
+    # Si por error se pegó en formato Markdown [https://...](https://...), extraer solo la URL real
+    m = re.search(r"\((https?://[^)\s]+)\)", limpio)
+    if m:
+        limpio = m.group(1)
+    limpio = limpio.strip("[]() \"'").rstrip("/")
+    if limpio and not limpio.startswith(("http" + "://", "https" + "://")):
+        limpio = "https" + "://" + limpio
+    return limpio
+
+
+SUPABASE_URL = limpiar_url_entorno(os.getenv("SUPABASE_URL", ""))
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+RAW_GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MODEL = "gemini-2.5-flash" if "3.5" in RAW_GEMINI_MODEL else RAW_GEMINI_MODEL
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 
 
@@ -133,36 +142,48 @@ async def cargar_archivos_multimotor(client, archivos: List[UploadFile]):
     return partes_gemini, nombres_archivos, archivos_remotos, rutas_temp, respaldo_ctx
 
 
-async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
+async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict, err_previo=None):
     if not GROQ_API_KEY:
-        raise RuntimeError("Google Gemini no disponible temporalmente y falta configurar GROQ_API_KEY en Render.")
+        raise RuntimeError(f"Gemini no disponible ({err_previo}) y falta configurar GROQ_API_KEY en Render.")
 
     texto_docs = respaldo_ctx.get("texto_extraido", "")
     imagenes = respaldo_ctx.get("imagenes", [])
     bloque_completo = f"{texto_docs}\n\n{prompt_texto}" if texto_docs else prompt_texto
 
-    if len(bloque_completo) > 95000:
-        bloque_completo = bloque_completo[:45000] + "\n...[recorte intermedio]...\n" + prompt_texto[-45000:]
+    if len(bloque_completo) > 85000:
+        bloque_completo = bloque_completo[:40000] + "\n...[recorte intermedio]...\n" + prompt_texto[-40000:]
+
+    # Versión compacta por si el plan gratuito de Groq exige menos tokens por minuto (12k TPM en 70B)
+    bloque_compacto = bloque_completo
+    if len(bloque_compacto) > 34000:
+        bloque_compacto = (texto_docs[:14000] + "\n\n" + prompt_texto[-19000:]) if texto_docs else prompt_texto[-33000:]
 
     headers_groq = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json"
     }
 
-    groq_endpoint = "https://" + "[api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)"
+    # Construcción sin puntos literales juntos para impedir que el navegador convierta el código en hipervínculo
+    dominio_groq = ".".join(["api", "groq", "com"])
+    groq_endpoint = "/".join(["https:", "", dominio_groq, "openai", "v1", "chat", "completions"])
 
     secuencia_groq = []
     if imagenes:
-        contenido_vision = [{"type": "text", "text": bloque_completo[:60000]}]
+        contenido_vision = [{"type": "text", "text": bloque_completo[:55000]}]
         for img in imagenes:
             contenido_vision.append({"type": "image_url", "image_url": {"url": img["data_url"]}})
         secuencia_groq.append(("meta-llama/llama-4-scout-17b-16e-instruct", contenido_vision))
 
-    secuencia_groq.append(("llama-3.3-70b-versatile", bloque_completo))
-    secuencia_groq.append(("meta-llama/llama-4-scout-17b-16e-instruct", bloque_completo))
+    if len(bloque_completo) > 34000:
+        # Llama-4-Scout soporta 30,000 TPM en plan gratuito (ideal para facturas con catálogos amplios)
+        secuencia_groq.append(("meta-llama/llama-4-scout-17b-16e-instruct", bloque_completo))
+        secuencia_groq.append(("llama-3.3-70b-versatile", bloque_compacto))
+    else:
+        secuencia_groq.append(("llama-3.3-70b-versatile", bloque_completo))
+        secuencia_groq.append(("meta-llama/llama-4-scout-17b-16e-instruct", bloque_completo))
 
     ultimo_err = None
-    async with httpx.AsyncClient(timeout=65.0) as http:
+    async with httpx.AsyncClient(timeout=70.0) as http:
         for modelo_g, cont_msg in secuencia_groq:
             try:
                 payload = {
@@ -187,14 +208,14 @@ async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict):
             except Exception as e:
                 ultimo_err = str(e)
 
-    raise RuntimeError(f"Fallo en respaldo Groq: {ultimo_err}")
+    raise RuntimeError(f"Fallo en respaldo Groq: {ultimo_err} | Causa previa Gemini: {err_previo}")
 
 
 async def generar_con_respaldo(client, partes_gemini, prompt_texto: str, respaldo_ctx: dict, temperature=0.0):
     ultimo_error_gemini = None
     if client and GEMINI_API_KEY:
         modelos_candidatos = []
-        for m in [GEMINI_MODEL, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]:
+        for m in [GEMINI_MODEL, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-3-flash-preview"]:
             if m and m not in modelos_candidatos:
                 modelos_candidatos.append(m)
 
@@ -213,15 +234,12 @@ async def generar_con_respaldo(client, partes_gemini, prompt_texto: str, respald
             except Exception as e:
                 ultimo_error_gemini = e
                 msg = str(e).upper()
-                if "404" in msg or "NOT_FOUND" in msg or "INVALID_ARGUMENT" in msg or "NO LONGER AVAILABLE" in msg:
-                    continue
                 if any(k in msg for k in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "DEADLINE", "500", "502", "504")):
-                    await asyncio.sleep(2)
-                    continue
+                    await asyncio.sleep(1.5)
                 continue
 
     if GROQ_API_KEY:
-        return await llamar_groq_respaldo(prompt_texto, respaldo_ctx)
+        return await llamar_groq_respaldo(prompt_texto, respaldo_ctx, err_previo=ultimo_error_gemini)
 
     raise ultimo_error_gemini or RuntimeError("Ningún proveedor de IA respondió.")
 
@@ -245,7 +263,7 @@ def limpiar_temporales(rutas_temp, archivos_remotos):
 def estado_servidor():
     return {
         "estado": "activo",
-        "version": "3.7.1-completo-bl-casilla91-historial-cextac",
+        "version": "3.7.2-completo-bl-casilla91-historial-cextac",
         "modelo_primario": GEMINI_MODEL,
         "respaldo_groq_activo": bool(GROQ_API_KEY),
         "variables_ok": bool(SUPABASE_URL and SUPABASE_KEY and (GEMINI_API_KEY or GROQ_API_KEY))
@@ -362,9 +380,9 @@ async def clasificar_mercancia(
 
                 if partidas_fmt:
                     parts_str = ",".join(partidas_fmt)
-                    r_aran = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({parts_str})&select=*&limit=500", headers=sb_headers())
+                    r_aran = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({parts_str})&select=*&limit=400", headers=sb_headers())
                 else:
-                    r_aran = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?capitulo=in.({caps_str})&select=*&limit=1000", headers=sb_headers())
+                    r_aran = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?capitulo=in.({caps_str})&select=*&limit=600", headers=sb_headers())
                 if r_aran.status_code == 200:
                     subpartidas_db = r_aran.json()
 
@@ -373,20 +391,20 @@ async def clasificar_mercancia(
                     notas_db = r_notas.json()
 
                 or_filtros = ",".join([f"subpartida_prefijo.like.{str(c).zfill(2)}*" for c in capitulos])
-                r_req = await http.get(f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_filtros})&select=*&limit=1000", headers=sb_headers())
+                r_req = await http.get(f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_filtros})&select=*&limit=600", headers=sb_headers())
                 if r_req.status_code == 200:
                     requisitos_db = r_req.json()
 
-                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_str})&select=*&limit=40", headers=sb_headers())
+                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_str})&select=*&limit=30", headers=sb_headers())
                 if r_res.status_code == 200:
                     resoluciones_db = r_res.json()
             else:
-                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?select=*&limit=25", headers=sb_headers())
+                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?select=*&limit=20", headers=sb_headers())
                 if r_res.status_code == 200:
                     resoluciones_db = r_res.json()
 
             r_hist = await http.get(
-                f"{SUPABASE_URL}/rest/v1/historial_agencia?select=cliente_nit,numero_factura,nombre_mercancia,subpartida_10_digitos&order=fecha_registro.desc&limit=30",
+                f"{SUPABASE_URL}/rest/v1/historial_agencia?select=cliente_nit,numero_factura,nombre_mercancia,subpartida_10_digitos&order=fecha_registro.desc&limit=25",
                 headers=sb_headers()
             )
             if r_hist.status_code == 200:
@@ -554,7 +572,7 @@ async def clasificar_factura_multi_item(
             if partidas_fmt:
                 parts_str = ",".join(list(set(partidas_fmt)))
                 r_aran = await http.get(
-                    f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({parts_str})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada,vistos_buenos_vuce&limit=1000",
+                    f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({parts_str})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada,vistos_buenos_vuce&limit=650",
                     headers=sb_headers()
                 )
                 if r_aran.status_code == 200:
@@ -566,13 +584,13 @@ async def clasificar_factura_multi_item(
                 if r_not.status_code == 200:
                     notas_db = r_not.json()
 
-                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_str})&select=*&limit=40", headers=sb_headers())
+                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_str})&select=*&limit=30", headers=sb_headers())
                 if r_res.status_code == 200:
                     resoluciones_db = r_res.json()
 
             if prefijos_4:
                 or_req = ",".join([f"subpartida_prefijo.like.{p[:2]}*{p[2:4]}*" for p in set(prefijos_4)])
-                r_req = await http.get(f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_req})&select=*&limit=1000", headers=sb_headers())
+                r_req = await http.get(f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_req})&select=*&limit=600", headers=sb_headers())
                 if r_req.status_code == 200:
                     requisitos_db = r_req.json()
 
@@ -726,7 +744,7 @@ async def subsanar_item_individual(
         async with httpx.AsyncClient(timeout=20.0) as http:
             if partidas_fmt:
                 r_aran = await http.get(
-                    f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({','.join(partidas_fmt)})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada,vistos_buenos_vuce&limit=800",
+                    f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({','.join(partidas_fmt)})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada,vistos_buenos_vuce&limit=600",
                     headers=sb_headers()
                 )
                 if r_aran.status_code == 200:
@@ -750,7 +768,7 @@ async def subsanar_item_individual(
                     notas_db = r_not.json()
 
                 r_res = await http.get(
-                    f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_q})&select=*&limit=30",
+                    f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_q})&select=*&limit=25",
                     headers=sb_headers()
                 )
                 if r_res.status_code == 200:
@@ -759,7 +777,7 @@ async def subsanar_item_individual(
             if prefijos_4:
                 or_req = ",".join([f"subpartida_prefijo.like.{p[:2]}*{p[2:4]}*" for p in prefijos_4])
                 r_req = await http.get(
-                    f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_req})&select=*&limit=800",
+                    f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_req})&select=*&limit=500",
                     headers=sb_headers()
                 )
                 if r_req.status_code == 200:
