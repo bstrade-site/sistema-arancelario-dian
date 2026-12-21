@@ -17,7 +17,7 @@ from typing import List
 from google import genai
 from google.genai import types
 
-app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.8")
+app = FastAPI(title="Motor Neuro-Simbólico Multi-IA de Clasificación DIAN v3.9")
 
 app.add_middleware(
     CORSMiddleware,
@@ -51,10 +51,10 @@ DOMINIO_GROQ = ".".join(["api", "groq", "com"])
 GROQ_CHAT_URL = "/".join(["https:", "", DOMINIO_GROQ, "openai", "v1", "chat", "completions"])
 GROQ_MODELS_URL = "/".join(["https:", "", DOMINIO_GROQ, "openai", "v1", "models"])
 
-# Caché en memoria de modelos realmente activos en las cuentas del usuario (se refresca cada hora)
 CACHE_MODELOS = {
     "gemini_ts": 0.0,
     "gemini_lista": [],
+    "gemini_bloqueados": set(),
     "groq_ts": 0.0,
     "groq_texto": [],
     "groq_vision": []
@@ -81,6 +81,8 @@ def normalizar_subpartida_10(codigo: str) -> str:
 
 def extraer_bloque_json(texto: str) -> str:
     limpio = (texto or "").strip()
+    # Eliminar etiquetas <think>...</think> que emiten modelos como Qwen o DeepSeek en Groq
+    limpio = re.sub(r"<think>.*?</think>", "", limpio, flags=re.DOTALL).strip()
     if limpio.startswith("```"):
         limpio = limpio.split("\n", 1)[-1]
         if "```" in limpio:
@@ -108,11 +110,24 @@ def limpiar_json(texto: str) -> dict:
     return datos if isinstance(datos, dict) else {}
 
 
+def es_modelo_gemini_apto_texto(nombre: str) -> bool:
+    low = nombre.lower()
+    # Excluir estrictamente modelos de imagen, audio, video, agentes y series 1.5/2.0/2.5 retiradas para llaves nuevas
+    palabras_excluidas = (
+        "image", "banana", "imagen", "veo", "embedding", "aqa", "tts", "audio",
+        "transcribe", "live", "robotics", "learnlm", "gemma", "decision",
+        "deep-research", "genie", "lyria", "computer-use", "antigravity",
+        "gemini-1.5", "gemini-2.0", "gemini-2.5", "argon"
+    )
+    if any(p in low for p in palabras_excluidas):
+        return False
+    return ("gemini" in low)
+
+
 def descubrir_modelos_gemini(client, forzar=False) -> List[str]:
-    """Consulta directamente a Google qué modelos existen y soportan generateContent en esta llave."""
     ahora = time.time()
     if not forzar and CACHE_MODELOS["gemini_lista"] and (ahora - CACHE_MODELOS["gemini_ts"] < 3600):
-        return CACHE_MODELOS["gemini_lista"]
+        return [m for m in CACHE_MODELOS["gemini_lista"] if m not in CACHE_MODELOS["gemini_bloqueados"]]
 
     encontrados = []
     if client and GEMINI_API_KEY:
@@ -121,54 +136,63 @@ def descubrir_modelos_gemini(client, forzar=False) -> List[str]:
                 nombre = getattr(m, "name", "") or ""
                 if nombre.startswith("models/"):
                     nombre = nombre.replace("models/", "", 1)
-                low = nombre.lower()
                 acciones = [str(a).lower() for a in (getattr(m, "supported_actions", None) or [])]
                 if acciones and not any("generatecontent" in a for a in acciones):
                     continue
-                # Excluir modelos que no son de texto/multimodal JSON estándar
-                if any(excl in low for excl in ("embedding", "imagen", "veo", "aqa", "tts", "audio", "live", "robotics", "learnlm", "gemma")):
-                    continue
-                if "gemini" in low:
+                if es_modelo_gemini_apto_texto(nombre):
                     encontrados.append(nombre)
         except Exception:
             pass
 
+    # Semillas prioritarias recomendadas actualmente por Google AI Studio (Dic 2026)
+    preferidos_base = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-helium",
+    ]
+    for pref in preferidos_base:
+        if pref not in encontrados:
+            encontrados.append(pref)
+
     def puntaje_gemini(n: str) -> int:
         low = n.lower()
-        p = 50
-        if "2.5-flash" in low and "lite" not in low and "preview" not in low:
-            p = 1
-        elif "2.5-flash-lite" in low and "preview" not in low:
-            p = 2
-        elif "2.0-flash" in low and "lite" not in low and "exp" not in low:
-            p = 3
-        elif "flash" in low and "preview" not in low and "exp" not in low:
-            p = 4
-        elif "pro" in low and "preview" not in low and "exp" not in low:
-            p = 5
-        elif "flash" in low:
-            p = 6
-        elif "pro" in low:
-            p = 7
-        return p
+        if low == "gemini-3.5-flash-lite":
+            return 1
+        if low == "gemini-3.8-flash":
+            return 2
+        if "3.5-flash-lite" in low and "preview" not in low:
+            return 3
+        if "3.8-flash" in low and "preview" not in low:
+            return 4
+        if "3.6-flash" in low:
+            return 5
+        if "3.5-flash" in low:
+            return 6
+        if "helium" in low:
+            return 7
+        if "flash-lite" in low and "preview" not in low:
+            return 8
+        if "flash" in low and "preview" not in low:
+            return 9
+        if "flash" in low:
+            return 15
+        return 30
 
     ordenados = sorted(list(set(encontrados)), key=puntaje_gemini)
 
-    # Si el usuario definió en Render un modelo que SÍ existe en su cuenta, ponerlo primero
-    if GEMINI_MODEL_ENV and GEMINI_MODEL_ENV in ordenados:
-        ordenados.remove(GEMINI_MODEL_ENV)
+    if GEMINI_MODEL_ENV and es_modelo_gemini_apto_texto(GEMINI_MODEL_ENV):
+        if GEMINI_MODEL_ENV in ordenados:
+            ordenados.remove(GEMINI_MODEL_ENV)
         ordenados.insert(0, GEMINI_MODEL_ENV)
-
-    if not ordenados:
-        ordenados = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
 
     CACHE_MODELOS["gemini_lista"] = ordenados
     CACHE_MODELOS["gemini_ts"] = ahora
-    return ordenados
+    return [m for m in ordenados if m not in CACHE_MODELOS["gemini_bloqueados"]]
 
 
 async def descubrir_modelos_groq(forzar=False):
-    """Consulta directamente a Groq (/openai/v1/models) qué modelos están activos en la cuenta."""
     ahora = time.time()
     if not forzar and CACHE_MODELOS["groq_texto"] and (ahora - CACHE_MODELOS["groq_ts"] < 3600):
         return CACHE_MODELOS["groq_texto"], CACHE_MODELOS["groq_vision"]
@@ -186,15 +210,13 @@ async def descubrir_modelos_groq(forzar=False):
                 if r.status_code == 200:
                     data = r.json().get("data", [])
                     for item in data:
-                        if not isinstance(item, dict):
-                            continue
-                        if item.get("active") is False:
+                        if not isinstance(item, dict) or item.get("active") is False:
                             continue
                         mid = str(item.get("id", "")).strip()
                         low = mid.lower()
-                        if not mid or any(x in low for x in ("whisper", "tts", "guard", "safeguard", "embed", "playai", "orpheus", "allam")):
+                        if not mid or any(x in low for x in ("whisper", "tts", "guard", "safeguard", "embed", "playai", "orpheus", "allam", "compound")):
                             continue
-                        if any(v in low for v in ("vision", "scout", "maverick", "pixtral")):
+                        if any(v in low for v in ("vision", "pixtral")):
                             modelos_vision.append(mid)
                         modelos_texto.append(mid)
         except Exception:
@@ -202,19 +224,22 @@ async def descubrir_modelos_groq(forzar=False):
 
     def puntaje_groq(n: str) -> int:
         low = n.lower()
+        # Priorizar modelos rápidos y con mayor holgura de tokens en tier on_demand
         if "llama-3.3-70b-versatile" in low:
             return 1
-        if "70b" in low and "specdec" not in low:
+        if "llama-3.1-8b-instant" in low:
             return 2
-        if "qwen" in low or "deepseek" in low:
+        if "gpt-oss-120b" in low:
             return 3
-        if "maverick" in low or "scout" in low:
+        if "gpt-oss-20b" in low:
             return 4
-        if "llama-3.1-8b-instant" in low or "8b" in low:
+        if "qwen" in low:
             return 5
-        if "mixtral" in low or "gemma" in low:
+        if "70b" in low:
             return 6
-        return 10
+        if "8b" in low or "9b" in low:
+            return 7
+        return 15
 
     modelos_texto = sorted(list(set(modelos_texto)), key=puntaje_groq)
     if not modelos_texto:
@@ -249,15 +274,18 @@ async def cargar_archivos_multimotor(client, archivos: List[UploadFile]):
             try:
                 lector = pypdf.PdfReader(io.BytesIO(contenido))
                 pags_txt = []
-                for idx, pag in enumerate(lector.pages[:60]):
+                for idx, pag in enumerate(lector.pages[:40]):
                     t = (pag.extract_text() or "").strip()
                     if t:
-                        pags_txt.append(f"--- Pág {idx+1} ---\n{t}")
-                texto_doc = "\n".join(pags_txt)[:40000]
-                textos_respaldo.append(f"=== CONTENIDO PDF: {arc.filename} ===\n{texto_doc}")
+                        # Compactar espacios repetidos para ahorrar ~35% de tokens en Groq
+                        t_compacto = re.sub(r"[ \t]+", " ", t)
+                        t_compacto = re.sub(r"\n{3,}", "\n\n", t_compacto)
+                        pags_txt.append(f"[Pág {idx+1}]\n{t_compacto}")
+                texto_doc = "\n".join(pags_txt)[:25000]
+                textos_respaldo.append(f"=== DOC: {arc.filename} ===\n{texto_doc}")
             except Exception:
-                textos_respaldo.append(f"=== PDF ADJUNTO (sin capa de texto extraíble): {arc.filename} ===")
-        elif mime.startswith("image/") and len(contenido) <= 3_500_000 and len(imagenes_b64_respaldo) < 3:
+                textos_respaldo.append(f"=== PDF ADJUNTO: {arc.filename} ===")
+        elif mime.startswith("image/") and len(contenido) <= 3_500_000 and len(imagenes_b64_respaldo) < 2:
             b64 = base64.b64encode(contenido).decode("utf-8")
             imagenes_b64_respaldo.append({"filename": arc.filename, "data_url": f"data:{mime};base64,{b64}"})
 
@@ -286,83 +314,98 @@ async def cargar_archivos_multimotor(client, archivos: List[UploadFile]):
 
 
 def compactar_prompt_para_groq(texto_docs: str, prompt_texto: str, max_chars: int) -> str:
-    """Garantiza que las instrucciones finales JSON nunca se corten si el plan gratuito limita tokens."""
-    bloque = f"{texto_docs}\n\n{prompt_texto}" if texto_docs else prompt_texto
+    """
+    Mantiene la petición estrictamente por debajo del techo TPM por solicitud del plan
+    gratuito 'on_demand' de Groq (6.000 - 8.000 tokens ~= 12.000 - 15.000 caracteres),
+    preservando siempre intacto el esquema JSON final del prompt.
+    """
+    doc_limpio = (texto_docs or "").strip()
+    pr_limpio = (prompt_texto or "").strip()
+    bloque = f"{doc_limpio}\n\n{pr_limpio}" if doc_limpio else pr_limpio
     if len(bloque) <= max_chars:
         return bloque
-    # Conservar inicio del documento + inicio y cierre completo del prompt (donde va el esquema JSON obligatorio)
-    cupo_doc = max(4000, int(max_chars * 0.30))
-    cupo_prompt_ini = int(max_chars * 0.30)
-    cupo_prompt_fin = max_chars - cupo_doc - cupo_prompt_ini - 120
-    doc_rec = texto_docs[:cupo_doc] if texto_docs else ""
-    if len(prompt_texto) > (cupo_prompt_ini + cupo_prompt_fin):
-        pr_rec = prompt_texto[:cupo_prompt_ini] + "\n...[catálogo intermedio resumido por límite TPM]...\n" + prompt_texto[-cupo_prompt_fin:]
+
+    # Reservar prioridad al final del prompt (instrucciones + estructura JSON exacta)
+    cupo_doc = min(len(doc_limpio), int(max_chars * 0.35)) if doc_limpio else 0
+    restante = max_chars - cupo_doc - 100
+    cupo_pr_ini = int(restante * 0.38)
+    cupo_pr_fin = restante - cupo_pr_ini
+
+    doc_rec = doc_limpio[:cupo_doc]
+    if len(pr_limpio) > (cupo_pr_ini + cupo_pr_fin):
+        pr_rec = pr_limpio[:cupo_pr_ini] + "\n...[contexto intermedio compactado]...\n" + pr_limpio[-cupo_pr_fin:]
     else:
-        pr_rec = prompt_texto
-    return f"{doc_rec}\n\n{pr_rec}".strip()
+        pr_rec = pr_limpio
+
+    return f"{doc_rec}\n\n{pr_rec}".strip() if doc_rec else pr_rec
 
 
 async def llamar_groq_respaldo(prompt_texto: str, respaldo_ctx: dict, err_previo=None):
     if not GROQ_API_KEY:
         raise RuntimeError(f"Gemini no disponible ({err_previo}) y falta GROQ_API_KEY en Render.")
 
-    modelos_texto, modelos_vision = await descubrir_modelos_groq()
+    modelos_texto, _ = await descubrir_modelos_groq()
     texto_docs = respaldo_ctx.get("texto_extraido", "")
-    imagenes = respaldo_ctx.get("imagenes", [])
 
     headers_groq = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json"
     }
 
+    # Presupuestos de caracteres seguros para el límite estricto por petición de Groq on_demand (6k-8k TPM)
+    # 12.500 chars ~= 3.300 tokens de entrada (cabe holgadamente debajo de 6.000 TPM)
     intentos = []
-    # Si hay imágenes y la cuenta tiene algún modelo de visión habilitado, probarlo primero
-    if imagenes and modelos_vision:
-        txt_vis = compactar_prompt_para_groq(texto_docs, prompt_texto, 28000)
-        cont_vis = [{"type": "text", "text": txt_vis}]
-        for img in imagenes:
-            cont_vis.append({"type": "image_url", "image_url": {"url": img["data_url"]}})
-        intentos.append((modelos_vision[0], cont_vis, True))
-
-    # Probar los mejores modelos de texto activos en la cuenta del usuario (con tamaño normal y tamaño compacto anti-413/429)
-    for mod_id in modelos_texto[:4]:
-        intentos.append((mod_id, compactar_prompt_para_groq(texto_docs, prompt_texto, 32000), True))
-    # Último recurso ultracompacto por si el límite por minuto (TPM) del tier gratis está ajustado
-    intentos.append((modelos_texto[0], compactar_prompt_para_groq(texto_docs, prompt_texto, 18000), False))
+    for idx, mod_id in enumerate(modelos_texto[:5]):
+        presupuesto = 12500 if idx < 2 else 9500
+        intentos.append((mod_id, presupuesto, True))
+    # Respaldo de emergencia ultracompacto (6.200 chars ~= 1.600 tokens)
+    intentos.append((modelos_texto[0], 6200, False))
 
     errores_groq = []
     async with httpx.AsyncClient(timeout=75.0) as http:
-        for modelo_g, cont_msg, usar_json_mode in intentos:
-            try:
-                payload = {
-                    "model": modelo_g,
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": "Eres el Motor Técnico Aduanero DIAN Colombia. Responde EXCLUSIVAMENTE con un objeto JSON válido, sin comentarios ni bloques markdown."
-                        },
-                        {"role": "user", "content": cont_msg}
-                    ],
-                    "temperature": 0.0
-                }
-                if usar_json_mode:
-                    payload["response_format"] = {"type": "json_object"}
+        for modelo_g, max_c, usar_json_mode in intentos:
+            cont_msg = compactar_prompt_para_groq(texto_docs, prompt_texto, max_c)
+            for sub_intento in range(2):
+                try:
+                    payload = {
+                        "model": modelo_g,
+                        "messages": [
+                            {
+                                "role": "system",
+                                "content": "Eres el Motor Técnico Aduanero DIAN Colombia. Responde SOLO con un objeto JSON válido."
+                            },
+                            {"role": "user", "content": cont_msg}
+                        ],
+                        "temperature": 0.0,
+                        "max_tokens": 2400
+                    }
+                    if usar_json_mode:
+                        payload["response_format"] = {"type": "json_object"}
 
-                r = await http.post(GROQ_CHAT_URL, headers=headers_groq, json=payload)
-                if r.status_code == 200:
-                    txt = r.json()["choices"][0]["message"]["content"]
-                    # Validar que sea JSON parseable antes de darlo por bueno
-                    _ = limpiar_json(txt)
-                    return txt, f"Groq Cloud ({modelo_g})"
+                    r = await http.post(GROQ_CHAT_URL, headers=headers_groq, json=payload)
+                    if r.status_code == 200:
+                        txt = r.json()["choices"][0]["message"]["content"]
+                        _ = limpiar_json(txt)
+                        return txt, f"Groq Cloud ({modelo_g})"
 
-                errores_groq.append(f"{modelo_g} -> HTTP {r.status_code}: {r.text[:160]}")
-                if r.status_code == 404:
-                    # Refrescar lista de modelos de Groq si alguno dejó de existir
-                    await descubrir_modelos_groq(forzar=True)
-                elif r.status_code == 429:
-                    await asyncio.sleep(2.5)
-            except Exception as e:
-                errores_groq.append(f"{modelo_g} -> {str(e)[:140]}")
+                    # Si aún dio 413 (Request too large), reducir inmediatamente a la mitad y reintentar
+                    if r.status_code == 413 and sub_intento == 0:
+                        cont_msg = compactar_prompt_para_groq(texto_docs, prompt_texto, 5800)
+                        payload["max_tokens"] = 1600
+                        continue
+
+                    # Si algún modelo en Groq rechaza response_format json_object (400), reintentar sin esa llave
+                    if r.status_code == 400 and usar_json_mode and sub_intento == 0:
+                        usar_json_mode = False
+                        continue
+
+                    errores_groq.append(f"{modelo_g} -> HTTP {r.status_code}: {r.text[:140]}")
+                    if r.status_code == 429:
+                        await asyncio.sleep(3.0)
+                    break
+                except Exception as e:
+                    errores_groq.append(f"{modelo_g} -> {str(e)[:120]}")
+                    break
 
     resumen_err = " | ".join(errores_groq[:3])
     raise RuntimeError(f"Respaldo Groq agotó intentos ({resumen_err}) || Causa previa Gemini: {err_previo}")
@@ -372,32 +415,32 @@ async def generar_con_respaldo(client, partes_gemini, prompt_texto: str, respald
     errores_gemini = []
     if client and GEMINI_API_KEY:
         modelos_activos = descubrir_modelos_gemini(client)
-        for modelo in modelos_activos[:4]:
+        for modelo in modelos_activos[:6]:
             try:
+                # No enviar temperature en modelos Gemini 3.6+/3.8+/4 para máxima compatibilidad con reglas API 2026
+                cfg = types.GenerateContentConfig(response_mime_type="application/json")
                 resp = client.models.generate_content(
                     model=modelo,
                     contents=partes_gemini + [prompt_texto],
-                    config=types.GenerateContentConfig(
-                        temperature=temperature,
-                        response_mime_type="application/json"
-                    )
+                    config=cfg
                 )
                 if resp and resp.text:
                     _ = limpiar_json(resp.text)
                     return resp.text, f"Google Gemini ({modelo})"
             except Exception as e:
                 msg = str(e)
-                errores_gemini.append(f"{modelo}: {msg[:140]}")
+                errores_gemini.append(f"{modelo}: {msg[:130]}")
                 up = msg.upper()
-                if "404" in up or "NOT_FOUND" in up:
-                    descubrir_modelos_gemini(client, forzar=True)
+                # Si el modelo no está disponible para esta cuenta (404 / no longer available), bloquearlo en sesión
+                if "404" in up or "NOT_FOUND" in up or "NO LONGER AVAILABLE" in up:
+                    CACHE_MODELOS["gemini_bloqueados"].add(modelo)
                     continue
                 if any(k in up for k in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "DEADLINE", "500", "502", "504")):
-                    await asyncio.sleep(1.5)
+                    await asyncio.sleep(1.2)
                     continue
                 continue
 
-    causa_gemini = " ; ".join(errores_gemini[:2]) if errores_gemini else "Sin llave Gemini"
+    causa_gemini = " ; ".join(errores_gemini[:3]) if errores_gemini else "Sin llave Gemini"
     if GROQ_API_KEY:
         return await llamar_groq_respaldo(prompt_texto, respaldo_ctx, err_previo=causa_gemini)
 
@@ -423,7 +466,7 @@ def limpiar_temporales(rutas_temp, archivos_remotos):
 def estado_servidor():
     return {
         "estado": "activo",
-        "version": "3.8-autodescubrimiento-dinamico-ia",
+        "version": "3.9-gemini3-y-groq-anti413",
         "respaldo_groq_activo": bool(GROQ_API_KEY),
         "variables_ok": bool(SUPABASE_URL and SUPABASE_KEY and (GEMINI_API_KEY or GROQ_API_KEY))
     }
@@ -431,17 +474,28 @@ def estado_servidor():
 
 @app.get("/diagnostico-ia")
 async def diagnostico_modelos_en_vivo():
-    """Permite auditar en tiempo real qué modelos están habilitados en las llaves de Gemini y Groq."""
     client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
     gem_mods = descubrir_modelos_gemini(client, forzar=True) if client else []
     groq_txt, groq_vis = await descubrir_modelos_groq(forzar=True) if GROQ_API_KEY else ([], [])
     return {
-        "version": "3.8",
-        "gemini_modelos_detectados": gem_mods,
-        "groq_modelos_texto_detectados": groq_txt,
-        "groq_modelos_vision_detectados": groq_vis,
+        "version": "3.9",
+        "gemini_candidatos_priorizados": gem_mods[:8],
+        "gemini_bloqueados_en_sesion": list(CACHE_MODELOS["gemini_bloqueados"]),
+        "groq_candidatos_priorizados": groq_txt[:8],
         "supabase_url_configurada": SUPABASE_URL
     }
+
+
+@app.get("/test-ia")
+async def prueba_real_motores_ia():
+    """Ejecuta una llamada real mínima a Gemini y/o Groq para confirmar operatividad real."""
+    client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+    prompt_ping = 'Devuelve únicamente este objeto JSON exacto: {"motor_operativo": true, "pais": "CO"}'
+    try:
+        txt, motor = await generar_con_respaldo(client, [], prompt_ping, {"texto_extraido": "", "imagenes": []})
+        return {"exito": True, "motor_que_respondio": motor, "respuesta": limpiar_json(txt)}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"exito": False, "error": str(e)})
 
 
 @app.get("/health")
@@ -532,7 +586,7 @@ async def clasificar_mercancia(
         }}
         """
 
-        txt_1, _ = await generar_con_respaldo(client, partes_gemini, prompt_fase_1, respaldo_ctx, temperature=0.0)
+        txt_1, _ = await generar_con_respaldo(client, partes_gemini, prompt_fase_1, respaldo_ctx)
         perfil = limpiar_json(txt_1)
         capitulos = list(set(perfil.get("capitulos_candidatos", [])))
         if subpartida_cliente and len(subpartida_cliente.strip()) >= 2 and subpartida_cliente.strip()[:2].isdigit():
@@ -554,9 +608,9 @@ async def clasificar_mercancia(
 
                 if partidas_fmt:
                     parts_str = ",".join(partidas_fmt)
-                    r_aran = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({parts_str})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada&limit=250", headers=sb_headers())
+                    r_aran = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({parts_str})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada&limit=120", headers=sb_headers())
                 else:
-                    r_aran = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?capitulo=in.({caps_str})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada&limit=350", headers=sb_headers())
+                    r_aran = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?capitulo=in.({caps_str})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada&limit=150", headers=sb_headers())
                 if r_aran.status_code == 200:
                     subpartidas_db = r_aran.json()
 
@@ -565,36 +619,42 @@ async def clasificar_mercancia(
                     notas_db = r_notas.json()
 
                 or_filtros = ",".join([f"subpartida_prefijo.like.{str(c).zfill(2)}*" for c in capitulos])
-                r_req = await http.get(f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_filtros})&select=*&limit=300", headers=sb_headers())
+                r_req = await http.get(f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_filtros})&select=subpartida_prefijo,entidad,requisito,norma_legal&limit=80", headers=sb_headers())
                 if r_req.status_code == 200:
                     requisitos_db = r_req.json()
 
-                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_str})&select=*&limit=25", headers=sb_headers())
+                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_str})&select=*&limit=15", headers=sb_headers())
                 if r_res.status_code == 200:
                     resoluciones_db = r_res.json()
             else:
-                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?select=*&limit=15", headers=sb_headers())
+                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?select=*&limit=10", headers=sb_headers())
                 if r_res.status_code == 200:
                     resoluciones_db = r_res.json()
 
             r_hist = await http.get(
-                f"{SUPABASE_URL}/rest/v1/historial_agencia?select=cliente_nit,numero_factura,nombre_mercancia,subpartida_10_digitos&order=fecha_registro.desc&limit=20",
+                f"{SUPABASE_URL}/rest/v1/historial_agencia?select=cliente_nit,numero_factura,nombre_mercancia,subpartida_10_digitos&order=fecha_registro.desc&limit=15",
                 headers=sb_headers()
             )
             if r_hist.status_code == 200:
                 historial_db = r_hist.json()
 
+        catalogo_compacto = [
+            f"{x.get('subpartida')} | {x.get('descripcion')} | Arancel:{x.get('gravamen')} | IVA:{x.get('iva')}"
+            for x in subpartidas_db if isinstance(x, dict)
+        ]
+
         prompt_fase_2 = f"""
-        Actúa como Director Técnico de Clasificación y Cumplimiento Aduanero de una Agencia de Aduanas Nivel 1 en Colombia (DIAN).
+        Actúa como Director Técnico de Clasificación y Cumplimiento Aduanero DIAN en Colombia.
         PERFIL TÉCNICO: {json.dumps(perfil, ensure_ascii=False)}
         ESTADO: {estado_mercancia} | ORIGEN: {pais_origen} | CLIENTE: {cliente_nit}
         SUBPARTIDA CLIENTE: "{subpartida_cliente or 'No indicada'}" | OBSERVACIONES: "{contexto_clasificador or 'Ninguna'}"
-        SUBPARTIDAS LOCALES SUPABASE: {json.dumps(subpartidas_db, ensure_ascii=False)}
-        REQUISITOS VUCE SUPABASE: {json.dumps(requisitos_db, ensure_ascii=False)}
         NOTAS LEGALES: {json.dumps(notas_db, ensure_ascii=False)}
-        RESOLUCIONES VINCULANTES DIAN / HISTORIAL AGENCIA: {json.dumps(resoluciones_db, ensure_ascii=False)} / {json.dumps(historial_db, ensure_ascii=False)}
+        RESOLUCIONES DIAN / HISTORIAL: {json.dumps(resoluciones_db, ensure_ascii=False)} / {json.dumps(historial_db, ensure_ascii=False)}
+        REQUISITOS VUCE SUPABASE: {json.dumps(requisitos_db, ensure_ascii=False)}
+        SUBPARTIDAS VIGENTES SUPABASE:
+        {chr(10).join(catalogo_compacto)}
 
-        Si la certeza NO es VERDE (es AMARILLO o ROJO), indica en 'documentos_sugeridos_para_certeza' qué documento técnico o fotografía solicitar al proveedor/importador para despejar la duda.
+        Si la certeza NO es VERDE (es AMARILLO o ROJO), indica en 'documentos_sugeridos_para_certeza' qué documento técnico o foto solicitar al proveedor.
 
         Devuelve EXCLUSIVAMENTE un objeto JSON válido:
         {{
@@ -636,12 +696,20 @@ async def clasificar_mercancia(
         }}
         """
 
-        txt_2, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_fase_2, respaldo_ctx, temperature=0.0)
+        respaldo_f2 = {"texto_extraido": (respaldo_ctx.get("texto_extraido") or "")[:3000], "imagenes": []}
+        txt_2, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_fase_2, respaldo_f2)
         resultado = limpiar_json(txt_2)
 
         mapa_aran = {f.get("subpartida"): f for f in subpartidas_db if isinstance(f, dict)}
         cod_elegido = normalizar_subpartida_10(resultado.get("subpartida_10_digitos", ""))
         resultado["subpartida_10_digitos"] = cod_elegido
+
+        if cod_elegido and cod_elegido not in mapa_aran and len(re.sub(r"\D", "", cod_elegido)) == 10:
+            async with httpx.AsyncClient(timeout=10.0) as http:
+                r_ex = await http.get(f"{SUPABASE_URL}/rest/v1/arancel_dian?subpartida=eq.{cod_elegido}&select=*", headers=sb_headers())
+                if r_ex.status_code == 200 and r_ex.json():
+                    mapa_aran[cod_elegido] = r_ex.json()[0]
+
         if cod_elegido in mapa_aran:
             fila_oficial = mapa_aran[cod_elegido]
             resultado["verificado_en_bd_local"] = True
@@ -690,21 +758,20 @@ async def clasificar_factura_multi_item(
 
         prompt_extraccion = f"""
         Eres un Auditor Jefe de Arancel y Valoración de una Agencia de Aduanas Nivel 1 en Colombia (DIAN).
-        Analiza íntegramente las Facturas Comerciales, Proformas, Packing Lists y documentos adjuntos ({", ".join(nombres_archivos) if nombres_archivos else "texto suministrado"}).
+        Analiza las Facturas Comerciales, Proformas y Packing Lists adjuntos ({", ".join(nombres_archivos) if nombres_archivos else "texto suministrado"}).
 
-        CONTEXTO SUMINISTRADO POR EL CLASIFICADOR DE LA AGENCIA:
-        - Destino / Uso o notas de la operación: {descripcion} | {contexto_clasificador}
-        - Importador / NIT: {cliente_nit}
-        - País de origen: {pais_origen} | Condición: {estado_mercancia}
+        CONTEXTO:
+        - Destino / Uso: {descripcion} | {contexto_clasificador}
+        - Importador: {cliente_nit} | Origen: {pais_origen} | Condición: {estado_mercancia}
 
-        TAREAS OBLIGATORIAS EN FASE 1:
+        TAREAS FASE 1:
         1. Extrae TODAS LAS LÍNEAS / ÍTEMS de la Factura o Proforma (sin omitir ninguna).
-        2. Cruza Factura vs. Packing List (si se adjuntó): detecta discrepancias en bultos, pesos netos/brutos, valores o unidades.
+        2. Cruza Factura vs. Packing List (si se adjuntó): detecta discrepancias en bultos, pesos, valores o unidades.
         3. Evalúa RGI 2a (artículo desmontado) y Capítulo 98 (CKD ensambladoras autorizadas).
         4. Aplica Notas de Exclusión de Partes (Nota 2 Sección XV, Nota 2 Sección XVI y Nota 2 Sección XVII).
-        5. Para cada ítem indica hasta 3 partidas de 4 dígitos candidatas (ej. '87.14', '73.20', '85.37').
+        5. Para cada ítem indica hasta 2 partidas de 4 dígitos candidatas (ej. '87.14', '73.20', '85.37').
 
-        Devuelve EXCLUSIVAMENTE un objeto JSON válido (NO una lista):
+        Devuelve EXCLUSIVAMENTE un objeto JSON válido:
         {{
           "numero_factura": "...",
           "proveedor": "...",
@@ -712,7 +779,7 @@ async def clasificar_factura_multi_item(
           "incoterm": "...",
           "analisis_conjunto_rgi2a_ckd": "...",
           "inconsistencias_factura_vs_packing": ["..."],
-          "partidas_4_digitos_a_consultar": ["87.14", "87.08", "85.37", "73.20", "70.09", "40.11", "85.12", "85.36", "85.04", "85.44", "90.29", "44.15"],
+          "partidas_4_digitos_a_consultar": ["87.14", "87.08", "85.37", "73.20", "70.09", "40.11"],
           "items_detectados": [
             {{
               "item_nro": 1,
@@ -727,9 +794,9 @@ async def clasificar_factura_multi_item(
         }}
         """
 
-        txt_1, _ = await generar_con_respaldo(client, partes_gemini, prompt_extraccion, respaldo_ctx, temperature=0.0)
+        txt_1, _ = await generar_con_respaldo(client, partes_gemini, prompt_extraccion, respaldo_ctx)
         fase1 = limpiar_json(txt_1)
-        partidas_raw = fase1.get("partidas_4_digitos_a_consultar", [])
+        partidas_raw = list(fase1.get("partidas_4_digitos_a_consultar") or [])
         for it_det in (fase1.get("items_detectados") or []):
             if isinstance(it_det, dict):
                 partidas_raw.extend(it_det.get("partidas_candidatas") or [])
@@ -747,58 +814,54 @@ async def clasificar_factura_multi_item(
         subpartidas_db, notas_db, requisitos_db, resoluciones_db = [], [], [], []
         async with httpx.AsyncClient(timeout=25.0) as http:
             if partidas_fmt:
-                parts_str = ",".join(list(set(partidas_fmt)))
+                parts_str = ",".join(list(set(partidas_fmt))[:18])
                 r_aran = await http.get(
-                    f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({parts_str})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada&limit=350",
+                    f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({parts_str})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada&limit=160",
                     headers=sb_headers()
                 )
                 if r_aran.status_code == 200:
                     subpartidas_db = r_aran.json()
 
             if capitulos_set:
-                caps_str = ",".join(list(capitulos_set))
-                r_not = await http.get(f"{SUPABASE_URL}/rest/v1/notas_legales?codigo_referencia=in.({caps_str})&select=*", headers=sb_headers())
+                caps_str = ",".join(list(capitulos_set)[:10])
+                r_not = await http.get(f"{SUPABASE_URL}/rest/v1/notas_legales?codigo_referencia=in.({caps_str})&select=codigo_referencia,texto_nota&limit=12", headers=sb_headers())
                 if r_not.status_code == 200:
                     notas_db = r_not.json()
 
-                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_str})&select=*&limit=20", headers=sb_headers())
+                r_res = await http.get(f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_str})&select=numero_resolucion,subpartida_otorgada,producto_resuelto,criterio_rgi_vinculante&limit=10", headers=sb_headers())
                 if r_res.status_code == 200:
                     resoluciones_db = r_res.json()
 
             if prefijos_4:
-                or_req = ",".join([f"subpartida_prefijo.like.{p[:2]}*{p[2:4]}*" for p in set(prefijos_4)])
-                r_req = await http.get(f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_req})&select=subpartida_prefijo,entidad,requisito,norma_legal&limit=250", headers=sb_headers())
+                or_req = ",".join([f"subpartida_prefijo.like.{p[:2]}*{p[2:4]}*" for p in list(set(prefijos_4))[:14]])
+                r_req = await http.get(f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_req})&select=subpartida_prefijo,entidad,requisito&limit=80", headers=sb_headers())
                 if r_req.status_code == 200:
                     requisitos_db = r_req.json()
 
-        # Catálogo compacto para que quepa holgadamente tanto en Gemini como en Groq gratuito
         catalogo_compacto = [
-            f"{x.get('subpartida')} | {x.get('descripcion')} | Arancel:{x.get('gravamen')} | IVA:{x.get('iva')}"
+            f"{x.get('subpartida')}|{(x.get('descripcion') or '')[:85]}|G:{x.get('gravamen')}|IVA:{x.get('iva')}"
             for x in subpartidas_db if isinstance(x, dict)
         ]
 
         prompt_clasificacion_items = f"""
-        Actúa como Comité Técnico de Clasificación y Cumplimiento Aduanero DIAN (Colombia - Decreto 1881 de 2021, Circular 004 de 2024 MinCIT/VUCE y Res. 057/2015).
+        Actúa como Comité Técnico de Clasificación Aduanera DIAN Colombia (Decreto 1881/2021, Circular 004/2024 VUCE y Res. 057/2015).
 
-        AUDITORÍA FASE 1 DE LA FACTURA / PROFORMA: {json.dumps(fase1, ensure_ascii=False)}
-        CONTEXTO DEL USUARIO: Destino: {descripcion} | {contexto_clasificador} | Origen: {pais_origen} | Estado: {estado_mercancia}
-        NOTAS LEGALES EN SUPABASE: {json.dumps(notas_db, ensure_ascii=False)}
-        DOCTRINA VINCULANTE DIAN EN SUPABASE: {json.dumps(resoluciones_db, ensure_ascii=False)}
-        REQUISITOS VUCE EN SUPABASE: {json.dumps(requisitos_db, ensure_ascii=False)}
+        DATOS EXTRAÍDOS DE LA FACTURA: {json.dumps(fase1, ensure_ascii=False)}
+        CONTEXTO OPERACIÓN: {descripcion} | {contexto_clasificador} | Origen: {pais_origen} | Estado: {estado_mercancia}
+        NOTAS LEGALES: {json.dumps(notas_db, ensure_ascii=False)}
+        DOCTRINA DIAN: {json.dumps(resoluciones_db, ensure_ascii=False)}
+        VUCE: {json.dumps(requisitos_db, ensure_ascii=False)}
         SUBPARTIDAS VIGENTES EN SUPABASE:
         {chr(10).join(catalogo_compacto)}
 
-        INSTRUCCIONES OBLIGATORIAS:
-        1. Clasifica TODOS los ítems de la factura/proforma en 'items_clasificados', en el mismo orden.
-        2. Si un ítem agrupa mercancías de distintas partidas (ej. "Electrical components" con faro, switch, convertidor, cable, instrumento), pon 'requiere_desglose_factura': true, 'semaforo_certeza': 'ROJO', y lista en 'subpartidas_desglose_obligatorio' los códigos de 10 dígitos de cada subcomponente.
-        3. Si es envase/embalaje normal de transporte facturado aparte (ej. "wooden box"), pon 'tratamiento_rgi5b_embalaje': true, aplica RGI 5b y exige sello NIMF-15 (ICA).
-        4. Para cada ítem en AMARILLO o ROJO llena 'documentos_sugeridos_subsanacion' y 'preguntas_tecnicas_subsanacion'.
-        5. Redacta en 'resumen_operacion' la DESCRIPCIÓN GENERAL PARA EL BILL OF LADING (BL):
-           - Evita frases vagas ("SPARE PARTS", "GENERAL CARGO") y evita declarar "COMPLETE VEHICLE / CKD" si se nacionalizará como partes individuales sin resolución CKD.
-           - Agrupa de forma concisa las familias reales de mercancías, referencia el número de factura, incluye los principales HS Codes a 6 dígitos (sin embalajes RGI 5b) y menciona NIMF-15 / ISPM-15 si hay madera.
-           - Entrega versión en ESPAÑOL (MUISCA 1166) y en INGLÉS (Draft BL Shipper), en MAYÚSCULAS.
+        REGLAS OBLIGATORIAS:
+        1. Clasifica TODOS los ítems de 'items_detectados' en 'items_clasificados', respetando el mismo orden.
+        2. Si un ítem agrupa mercancías de distintas partidas (ej. "Electrical components"), pon 'requiere_desglose_factura': true, 'semaforo_certeza': 'ROJO', y lista en 'subpartidas_desglose_obligatorio' las subpartidas de cada componente.
+        3. Si es embalaje de transporte facturado aparte (ej. "wooden box"), pon 'tratamiento_rgi5b_embalaje': true, aplica RGI 5b y sello NIMF-15 (ICA).
+        4. En ítems AMARILLO o ROJO llena 'documentos_sugeridos_subsanacion' y 'preguntas_tecnicas_subsanacion'.
+        5. En 'resumen_operacion' redacta la DESCRIPCIÓN GENERAL PARA EL BILL OF LADING (BL) en ESPAÑOL (MUISCA 1166) y en INGLÉS (Draft BL Shipper), en MAYÚSCULAS, específica por familias de mercancías, con HS Codes a 6 dígitos y mención NIMF-15/ISPM-15 si hay madera (evitando "SPARE PARTS" o "CKD" no autorizado).
 
-        Devuelve EXCLUSIVAMENTE un objeto JSON válido (NO una lista):
+        Devuelve EXCLUSIVAMENTE un objeto JSON válido:
         {{
           "resumen_operacion": {{
             "numero_factura": "...",
@@ -841,12 +904,9 @@ async def clasificar_factura_multi_item(
         }}
         """
 
-        # Para Fase 2 en Groq usamos el resumen estructurado de Fase 1 sin repetir 40k caracteres crudos del PDF
-        respaldo_fase2 = {
-            "texto_extraido": (respaldo_ctx.get("texto_extraido") or "")[:10000],
-            "imagenes": []
-        }
-        txt_2, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_clasificacion_items, respaldo_fase2, temperature=0.0)
+        # En Fase 2 ya tenemos todos los ítems extraídos en 'fase1'; no duplicamos texto crudo del PDF para evitar HTTP 413 en Groq
+        respaldo_fase2 = {"texto_extraido": "", "imagenes": []}
+        txt_2, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_clasificacion_items, respaldo_fase2)
         resultado = limpiar_json(txt_2)
 
         mapa_aran = {fila.get("subpartida"): fila for fila in subpartidas_db if isinstance(fila, dict)}
@@ -921,15 +981,13 @@ async def subsanar_item_individual(
 
         prompt_radar = f"""
         Ítem de factura a subsanar: {json.dumps(item_actual, ensure_ascii=False)}
-        Contexto general de factura: {contexto_operacion} | Origen: {pais_origen}
-        Nueva aclaración del clasificador: {aclaracion_clasificador or "Ninguna"}
-        Subpartida sugerida por el clasificador para comparar: {cod_sugerido or "Ninguna"}
-        Archivos soporte nuevos adjuntos: {", ".join(nombres_archivos) if nombres_archivos else "Ninguno"}
+        Contexto: {contexto_operacion} | Origen: {pais_origen}
+        Aclaración: {aclaracion_clasificador or "Ninguna"} | Subpartida sugerida: {cod_sugerido or "Ninguna"}
 
-        Indica hasta 6 partidas arancelarias de 4 dígitos (formato '87.14', '85.12', etc.) que deban consultarse en Supabase.
+        Indica hasta 5 partidas de 4 dígitos (ej. '87.14', '85.12') a consultar en Supabase.
         Devuelve EXCLUSIVAMENTE un objeto JSON: {{"partidas_4_digitos": ["87.14", "87.08"]}}
         """
-        txt_rad, _ = await generar_con_respaldo(client, partes_gemini, prompt_radar, respaldo_ctx, temperature=0.0)
+        txt_rad, _ = await generar_con_respaldo(client, partes_gemini, prompt_radar, respaldo_ctx)
         partidas_radar = limpiar_json(txt_rad).get("partidas_4_digitos", [])
 
         partidas_fmt = set()
@@ -948,7 +1006,7 @@ async def subsanar_item_individual(
         async with httpx.AsyncClient(timeout=20.0) as http:
             if partidas_fmt:
                 r_aran = await http.get(
-                    f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({','.join(partidas_fmt)})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada&limit=350",
+                    f"{SUPABASE_URL}/rest/v1/arancel_dian?partida=in.({','.join(list(partidas_fmt)[:10])})&select=subpartida,partida,descripcion,gravamen,iva,iva_condicion_especial,tarifa_verificada&limit=140",
                     headers=sb_headers()
                 )
                 if r_aran.status_code == 200:
@@ -963,57 +1021,52 @@ async def subsanar_item_individual(
                     fila_sugerida_exacta = r_sug.json()[0]
 
             if capitulos_set:
-                caps_q = ",".join(capitulos_set)
+                caps_q = ",".join(list(capitulos_set)[:6])
                 r_not = await http.get(
-                    f"{SUPABASE_URL}/rest/v1/notas_legales?codigo_referencia=in.({caps_q})&select=*",
+                    f"{SUPABASE_URL}/rest/v1/notas_legales?codigo_referencia=in.({caps_q})&select=codigo_referencia,texto_nota&limit=10",
                     headers=sb_headers()
                 )
                 if r_not.status_code == 200:
                     notas_db = r_not.json()
 
                 r_res = await http.get(
-                    f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_q})&select=*&limit=20",
+                    f"{SUPABASE_URL}/rest/v1/resoluciones_dian?capitulo=in.({caps_q})&select=numero_resolucion,subpartida_otorgada,criterio_rgi_vinculante&limit=10",
                     headers=sb_headers()
                 )
                 if r_res.status_code == 200:
                     resoluciones_db = r_res.json()
 
             if prefijos_4:
-                or_req = ",".join([f"subpartida_prefijo.like.{p[:2]}*{p[2:4]}*" for p in prefijos_4])
+                or_req = ",".join([f"subpartida_prefijo.like.{p[:2]}*{p[2:4]}*" for p in list(prefijos_4)[:8]])
                 r_req = await http.get(
-                    f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_req})&select=subpartida_prefijo,entidad,requisito,norma_legal&limit=250",
+                    f"{SUPABASE_URL}/rest/v1/requisitos_importacion_dian?or=({or_req})&select=subpartida_prefijo,entidad,requisito&limit=60",
                     headers=sb_headers()
                 )
                 if r_req.status_code == 200:
                     requisitos_db = r_req.json()
 
         catalogo_compacto = [
-            f"{x.get('subpartida')} | {x.get('descripcion')} | Arancel:{x.get('gravamen')} | IVA:{x.get('iva')}"
+            f"{x.get('subpartida')}|{(x.get('descripcion') or '')[:85]}|G:{x.get('gravamen')}|IVA:{x.get('iva')}"
             for x in subpartidas_db if isinstance(x, dict)
         ]
 
         prompt_subsanacion = f"""
         Actúa como Comité Técnico de Clasificación Arancelaria de la DIAN (Colombia).
-        Estás resolviendo la SUBSANACIÓN TÉCNICA Y/O JUICIO COMPARATIVO DE SUBPARTIDA de un ítem específico de una Factura Comercial.
+        Resuelve la SUBSANACIÓN TÉCNICA Y/O JUICIO COMPARATIVO DE SUBPARTIDA de este ítem:
 
-        1. ESTADO ANTERIOR DEL ÍTEM: {json.dumps(item_actual, ensure_ascii=False)}
-        2. NUEVA EVIDENCIA APORTADA:
-        - Contexto de la operación: {contexto_operacion} | País de origen: {pais_origen}
-        - Aclaración técnica escrita: "{aclaracion_clasificador or 'No suministrada'}"
-        - Nuevos documentos/fotos subidos: {", ".join(nombres_archivos) if nombres_archivos else "Ninguno"}
-        - SUBPARTIDA SUGERIDA POR EL USUARIO PARA COMPARAR: "{cod_sugerido or 'No se sugirió código alternativo'}"
-        - Datos oficiales en Supabase de la subpartida sugerida: {json.dumps(fila_sugerida_exacta, ensure_ascii=False) if fila_sugerida_exacta else "No ingresada o no existe en Arancel vigente"}
+        1. ÍTEM ANTERIOR: {json.dumps(item_actual, ensure_ascii=False)}
+        2. EVIDENCIA NUEVA:
+        - Contexto: {contexto_operacion} | Origen: {pais_origen}
+        - Aclaración: "{aclaracion_clasificador or 'No suministrada'}"
+        - Subpartida sugerida a comparar: "{cod_sugerido or 'No sugerida'}"
+        - Datos en Supabase de la sugerida: {json.dumps(fila_sugerida_exacta, ensure_ascii=False) if fila_sugerida_exacta else "No ingresada o no existe"}
 
         3. BASE OFICIAL SUPABASE:
         - Notas Legales: {json.dumps(notas_db, ensure_ascii=False)}
-        - Resoluciones Vinculantes DIAN: {json.dumps(resoluciones_db, ensure_ascii=False)}
-        - Requisitos VUCE: {json.dumps(requisitos_db, ensure_ascii=False)}
+        - Doctrina DIAN: {json.dumps(resoluciones_db, ensure_ascii=False)}
+        - VUCE: {json.dumps(requisitos_db, ensure_ascii=False)}
         - Subpartidas Vigentes:
         {chr(10).join(catalogo_compacto)}
-
-        REGLAS DE DECISIÓN:
-        - Si el usuario ingresó una subpartida sugerida, realiza juicio comparativo riguroso por RGI 1, Notas Legales y RGI 6 entre el código anterior y el sugerido (no aceptes códigos que violen Notas de Exclusión ni códigos inexistentes en Supabase).
-        - Si el ítem era un conjunto heterogéneo y el usuario aportó o pidió desglose en sus componentes, puedes devolver múltiples filas en 'items_resultantes' (ej. item_nro "6.1", "6.2"...).
 
         Devuelve EXCLUSIVAMENTE un objeto JSON válido:
         {{
@@ -1044,7 +1097,7 @@ async def subsanar_item_individual(
         }}
         """
 
-        txt_res, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_subsanacion, respaldo_ctx, temperature=0.0)
+        txt_res, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_subsanacion, respaldo_ctx)
         resultado = limpiar_json(txt_res)
 
         mapa_aran = {fila.get("subpartida"): fila for fila in subpartidas_db if isinstance(fila, dict)}
@@ -1283,21 +1336,14 @@ async def validar_descripcion_minima_casilla91(req: SolicitudValidarCasilla91):
 
         client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
         prompt_auditoria_91 = f"""
-        Actúa como Inspector Jefe de Fiscalización Aduanera DIAN en Puerto (Colombia - Resolución Conjunta 057 de 2015 MinCIT/DIAN y Decreto Ley 920 de 2023).
-        Audita rigurosamente este borrador de CASILLA 91 (Descripción de las Mercancías en la Declaración de Importación Formulario 500):
+        Actúa como Inspector Jefe de Fiscalización Aduanera DIAN en Puerto (Colombia - Resolución Conjunta 057 de 2015 MinCIT/DIAN).
+        Audita este borrador de CASILLA 91 (Formulario 500):
 
-        - SUBPARTIDA A DECLARAR: {cod} — {fila_arancel.get('descripcion', 'Verificar texto arancelario')}
-        - CONDICIÓN: {req.estado_mercancia}
-        - CONTEXTO DE LA MERCANCÍA EN FACTURA: {req.contexto_mercancia}
-        - BORRADOR ACTUAL DE CASILLA 91: "{borrador}"
-        - HALLAZGOS AUTOMÁTICOS DETECTADOS: {json.dumps(alertas_duras, ensure_ascii=False)}
-        - REGLAS OFICIALES RESOLUCIÓN 057 DE 2015 EN SUPABASE: {json.dumps(reglas_db, ensure_ascii=False)}
-
-        INSTRUCCIONES ESTRICTAS:
-        1. Verifica atributo por atributo exigido por la Resolución 057 de 2015 para la subpartida {cod}.
-        2. Clasifica cada atributo obligatorio como "CUMPLIDO", "FALTANTE" o "INCOMPLETO".
-        3. Determina el 'estado_casilla_91': "APROBADA PARA MUISCA", "REQUIERE COMPLETAR DATOS" o "RIESGO DE APREHENSIÓN / SANCIÓN".
-        4. Redacta en 'texto_blindado_muisca_mayusculas' la redacción oficial en ESPAÑOL y en MAYÚSCULAS lista para MUISCA/SYGA (usa marcadores entre [CORCHETES] si falta un dato real como serial o marca, sin inventarlo).
+        - SUBPARTIDA: {cod} — {fila_arancel.get('descripcion', 'Verificar texto arancelario')}
+        - CONDICIÓN: {req.estado_mercancia} | CONTEXTO: {req.contexto_mercancia}
+        - BORRADOR CASILLA 91: "{borrador}"
+        - HALLAZGOS AUTOMÁTICOS: {json.dumps(alertas_duras, ensure_ascii=False)}
+        - REGLAS RES. 057/2015 SUPABASE: {json.dumps(reglas_db, ensure_ascii=False)}
 
         Devuelve EXCLUSIVAMENTE un objeto JSON válido:
         {{
@@ -1312,12 +1358,12 @@ async def validar_descripcion_minima_casilla91(req: SolicitudValidarCasilla91):
               "detalle": "Detalle técnico"
             }}
           ],
-          "alertas_sancion_o_aprehension": ["Lista concreta de riesgos detectados en inspección DIAN"],
+          "alertas_sancion_o_aprehension": ["Riesgos detectados en inspección DIAN"],
           "texto_blindado_muisca_mayusculas": "PRODUCTO: ...; MARCA: ...; REFERENCIA: ...; SERIAL: ...; USO: ..."
         }}
         """
 
-        txt_resp, motor_usado = await generar_con_respaldo(client, [], prompt_auditoria_91, {"texto_extraido": "", "imagenes": []}, temperature=0.0)
+        txt_resp, motor_usado = await generar_con_respaldo(client, [], prompt_auditoria_91, {"texto_extraido": "", "imagenes": []})
         resultado = limpiar_json(txt_resp)
         resultado["motor_ia_utilizado"] = motor_usado
         return resultado
@@ -1381,14 +1427,8 @@ async def extraer_y_guardar_resoluciones_pdf(archivos: List[UploadFile] = File(.
         partes_gemini, nombres_archivos, archivos_remotos, rutas_temp, respaldo_ctx = await cargar_archivos_multimotor(client, archivos)
 
         prompt_res = """
-        Lee íntegramente estos documentos oficiales de Resoluciones de Clasificación Arancelaria expedidas por la DIAN (Colombia).
-        Por cada Resolución encontrada en los archivos adjuntos, extrae con exactitud:
-        - numero_resolucion (ej. "Resolución 001245 de 2024")
-        - fecha_resolucion (ej. "15 de marzo de 2024")
-        - subpartida_otorgada (código exacto de 10 dígitos XXXX.XX.XX.XX resuelto en el artículo "RESUELVE: Clasificar la mercancía...")
-        - producto_resuelto (descripción técnica resumida de la mercancía clasificada)
-        - criterio_rgi_vinculante (síntesis rigurosa de las Reglas Generales Interpretativas, Notas Legales y razones técnicas por las que la DIAN asignó esa subpartida y descartó otras)
-        - palabras_clave (5 a 8 términos clave separados por coma)
+        Lee estos documentos de Resoluciones de Clasificación Arancelaria de la DIAN (Colombia).
+        Extrae por cada Resolución: numero_resolucion, fecha_resolucion, subpartida_otorgada (10 dígitos XXXX.XX.XX.XX), producto_resuelto, criterio_rgi_vinculante y palabras_clave.
 
         Devuelve EXCLUSIVAMENTE un objeto JSON válido:
         {
@@ -1405,7 +1445,7 @@ async def extraer_y_guardar_resoluciones_pdf(archivos: List[UploadFile] = File(.
         }
         """
 
-        txt_res, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_res, respaldo_ctx, temperature=0.0)
+        txt_res, motor_usado = await generar_con_respaldo(client, partes_gemini, prompt_res, respaldo_ctx)
         extraidas = limpiar_json(txt_res).get("resoluciones_extraidas", [])
 
         filas_insertar = []
